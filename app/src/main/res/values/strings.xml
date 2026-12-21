@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Naija Whot Unleashed</string>
+    <string name="app_slogan">THE CLASSIC GAME. THE ULTIMATE EXPERIENCE.</string>
+    <string name="nav_play_now">Play Now</string>
+    <string name="nav_local_multiplayer">Local Multiplayer</string>
+    <string name="nav_online_multiplayer">Online Multiplayer</string>
+    <string name="nav_tournament">Tournament</string>
+    <string name="nav_practice">Practice</string>
+    <string name="nav_custom_game">Custom Game</string>
+    <string name="nav_how_to_play">How to Play</string>
+    <string name="nav_customize">Customize</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_profile">Profile</string>
+    <string name="action_back">Back</string>
+    <string name="action_market">Market</string>
+    <string name="action_last_card">Last Card!</string>
+    <string name="action_semi_last">Semi-Last!</string>
+    <string name="action_check_up">Check Up!</string>
+    <string name="action_play_again">Play Again</string>
+    <string name="action_create_room">Create Room</string>
+    <string name="action_join_game">Join Local Game</string>
+    <string name="action_start_game">Start Match</string>
+    <string name="action_save">Save</string>
+    <string name="action_close">Close</string>
+    <string name="error_not_your_turn">Wait for your turn to play.</string>
+    <string name="error_invalid_card">Match the active shape or number.</string>
+    <string name="error_host_disconnected">Host disconnected from the match.</string>
+</resources>

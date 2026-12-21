@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" width="240" height="100">
+  <defs>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F6DC8A"/>
+      <stop offset="50%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#9A7516"/>
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0E4D37"/>
+      <stop offset="100%" stop-color="#062218"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="232" height="92" rx="16" fill="url(#emeraldGrad)" stroke="url(#goldGrad)" stroke-width="3"/>
+  <rect x="10" y="10" width="220" height="80" rx="12" fill="none" stroke="#D4AF37" stroke-opacity="0.4" stroke-width="1"/>
+  <polygon points="36,24 41,39 57,39 44,49 49,64 36,54 23,64 28,49 15,39 31,39" fill="url(#goldGrad)"/>
+  <text x="134" y="49" text-anchor="middle" font-family="serif" font-weight="bold" font-size="24" fill="url(#goldGrad)" letter-spacing="2">NAIJA WHOT</text>
+  <text x="134" y="72" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="11" fill="#F5ECD7" letter-spacing="5">UNLEASHED</text>
+</svg>

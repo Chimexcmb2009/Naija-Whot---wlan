@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <radialGradient id="whotBg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#146447"/>
+      <stop offset="100%" stop-color="#07241A"/>
+    </radialGradient>
+    <linearGradient id="whotGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE89C"/>
+      <stop offset="100%" stop-color="#B88E1E"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="52" fill="url(#whotBg)" stroke="url(#whotGold)" stroke-width="4"/>
+  <circle cx="60" cy="60" r="44" fill="none" stroke="#F5ECD7" stroke-opacity="0.4" stroke-dasharray="4 4" stroke-width="1.5"/>
+  <polygon points="60,20 70,45 96,47 76,64 82,90 60,76 38,90 44,64 24,47 50,45" fill="url(#whotGold)"/>
+  <circle cx="60" cy="60" r="9" fill="#6B1224" stroke="#FFF3C4" stroke-width="1.5"/>
+</svg>

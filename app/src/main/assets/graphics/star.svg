@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <linearGradient id="starGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE082"/>
+      <stop offset="50%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#7B1326"/>
+    </linearGradient>
+  </defs>
+  <polygon points="60,8 74,43 112,45 83,70 92,107 60,87 28,107 37,70 8,45 46,43" fill="url(#starGrad)" stroke="#5A0E1D" stroke-width="2" stroke-linejoin="round"/>
+  <polygon points="60,26 68,48 92,49 74,64 80,86 60,74 40,86 46,64 28,49 52,48" fill="none" stroke="#FFF8E1" stroke-opacity="0.6" stroke-width="1.2"/>
+</svg>

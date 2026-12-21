@@ -1,0 +1,6 @@
+{
+  "name": "Naija Whot Unleashed",
+  "description": "Premium Nigerian Whot card game with local Wi-Fi hotspot multiplayer, smart AI, tournament mode, and custom house rules.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

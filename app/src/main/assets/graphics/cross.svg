@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <linearGradient id="crossGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9A1F38"/>
+      <stop offset="100%" stop-color="#4A0A17"/>
+    </linearGradient>
+  </defs>
+  <path d="M44,12 H76 V44 H108 V76 H76 V108 H44 V76 H12 V44 H44 Z" fill="url(#crossGrad)" stroke="#D4AF37" stroke-width="2.5" stroke-linejoin="round"/>
+  <circle cx="60" cy="60" r="8" fill="#D4AF37" fill-opacity="0.6"/>
+</svg>
