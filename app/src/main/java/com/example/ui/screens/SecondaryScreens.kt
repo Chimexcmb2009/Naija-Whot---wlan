@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,18 +26,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -56,27 +51,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
-import com.example.data.AchievementEntity
+import com.example.audio.VoiceStyle
 import com.example.data.AppPreferences
 import com.example.data.CardBackTheme
-import com.example.data.MatchHistoryEntity
 import com.example.data.PlayerProfileEntity
 import com.example.data.TableTheme
 import com.example.game.AiDifficulty
 import com.example.game.HouseRules
 import com.example.game.WhotShape
 import com.example.ui.components.GoldLuxuryButton
-import com.example.ui.components.PlayerAvatarView
 import com.example.ui.components.WhotCardBackView
 import com.example.ui.components.WhotSuitCanvas
-import com.example.ui.theme.AlertRed
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.CinzelFamily
@@ -84,7 +73,6 @@ import com.example.ui.theme.DeepEmerald
 import com.example.ui.theme.MaroonDark
 import com.example.ui.theme.ObsidianEmerald
 import com.example.ui.theme.OutfitFamily
-import com.example.ui.theme.RoyalMaroon
 import com.example.ui.theme.SapphireTable
 import com.example.ui.theme.SuccessJade
 import com.example.ui.theme.SurfaceEmerald
@@ -137,20 +125,20 @@ fun CustomGameScreen(
     onStartCustom: (opponents: Int, difficulty: AiDifficulty, rules: HouseRules) -> Unit,
     onBack: () -> Unit
 ) {
-    var opponents by remember { mutableIntStateOf(2) }
+    var opponents by remember { mutableIntStateOf(3) }
     var difficulty by remember { mutableStateOf(AiDifficulty.NORMAL) }
     var rules by remember { mutableStateOf(initialRules) }
 
-    ScreenShell("CUSTOM GAME", "Configure AI & Nigerian House Rules", onBack) {
+    ScreenShell("CUSTOM GAME", "Configure 2–5 Players & Nigerian House Rules", onBack) {
         Surface(shape = RoundedCornerShape(18.dp), color = SurfaceEmerald, border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text("AI Opponents", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(1, 2, 3).forEach { n ->
+                Text("Total Players (2–5)", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1, 2, 3, 4).forEach { n ->
                         FilterChip(
                             selected = opponents == n,
                             onClick = { opponents = n },
-                            label = { Text("${n + 1} Players") },
+                            label = { Text("${n + 1}P") },
                             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AntiqueGold, selectedLabelColor = ObsidianEmerald)
                         )
                     }
@@ -204,7 +192,7 @@ fun HouseRulesEditorCard(rules: HouseRules, onUpdate: (HouseRules) -> Unit) {
             RuleToggle("Special cards can finish game", "Allow winning on 1, 2, 5, 8, 14, or 20", rules.specialCardsCanFinish) {
                 onUpdate(rules.copy(specialCardsCanFinish = it))
             }
-            RuleToggle("Star 8 suspends 2 players", "Double skip in 4-player tables", rules.starEightSuspendsTwo) {
+            RuleToggle("Star 8 suspends 2 players", "Double skip in 4–5 player tables", rules.starEightSuspendsTwo) {
                 onUpdate(rules.copy(starEightSuspendsTwo = it))
             }
             RuleToggle("Hold On (1) plays again", "Off = skips next player instead", rules.holdOnPlaysAgain) {
@@ -245,61 +233,6 @@ private fun RuleToggle(title: String, desc: String, checked: Boolean, onCheckedC
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(checkedThumbColor = ObsidianEmerald, checkedTrackColor = AntiqueGold)
         )
-    }
-}
-
-@Composable
-fun OnlineMultiplayerScreen(
-    onlineStatus: String?,
-    onCheckOnline: () -> Unit,
-    onGoLocalMultiplayer: () -> Unit,
-    onBack: () -> Unit
-) {
-    ScreenShell("ONLINE ARENA", "Internet Matchmaking Architecture", onBack) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = SurfaceEmerald,
-            border = BorderStroke(1.5.dp, AntiqueGold.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.Public, contentDescription = null, tint = BrightGold, modifier = Modifier.size(48.dp))
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Cloud Servers Not Connected",
-                    fontFamily = CinzelFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = BrightGold,
-                    fontSize = 18.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "The online matchmaking interface is architected and ready for cloud backend deployment. In this offline-first build, we never simulate fake online players.",
-                    color = WarmCream.copy(alpha = 0.85f),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-                if (onlineStatus != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Surface(shape = RoundedCornerShape(12.dp), color = RoyalMaroon.copy(alpha = 0.8f)) {
-                        Text(onlineStatus, color = WarmCream, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                GoldLuxuryButton(
-                    text = "PLAY LOCAL WI-FI HOTSPOT",
-                    icon = Icons.Default.Wifi,
-                    testTag = "btn_online_to_local",
-                    onClick = onGoLocalMultiplayer
-                )
-                Spacer(Modifier.height(10.dp))
-                FilterChip(
-                    selected = false,
-                    onClick = onCheckOnline,
-                    label = { Text("Check Server Status") }
-                )
-            }
-        }
     }
 }
 
@@ -445,11 +378,65 @@ fun CustomizeScreen(
 @Composable
 fun SettingsScreen(
     preferences: AppPreferences,
-    onUpdateAudio: (sfx: Boolean?, sfxVol: Float?, music: Boolean?, musicVol: Float?, haptics: Boolean?) -> Unit,
+    onUpdateAudio: (
+        sfx: Boolean?,
+        sfxVol: Float?,
+        music: Boolean?,
+        musicVol: Float?,
+        haptics: Boolean?,
+        voice: Boolean?,
+        voiceVol: Float?,
+        voiceStyle: VoiceStyle?
+    ) -> Unit,
+    onTestVoice: () -> Unit,
     onUpdateHouseRules: (HouseRules) -> Unit,
     onBack: () -> Unit
 ) {
-    ScreenShell("SETTINGS", "Audio, Haptics & Default House Rules", onBack) {
+    ScreenShell("SETTINGS", "Voice, Audio, Haptics & Default House Rules", onBack) {
+        // Nigerian Voice Announcer Section
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceEmerald,
+            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = BrightGold)
+                    Text("Nigerian Voice Announcements", fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 15.sp)
+                }
+                Spacer(Modifier.height(4.dp))
+                RuleToggle("Voice Caller", "Announces special cards, turn alerts & lobby updates", preferences.voiceEnabled) {
+                    onUpdateAudio(null, null, null, null, null, it, null, null)
+                }
+                Text("Voice Volume: ${(preferences.voiceVolume * 100).toInt()}%", color = WarmCream, fontSize = 12.sp)
+                Slider(
+                    value = preferences.voiceVolume,
+                    onValueChange = { onUpdateAudio(null, null, null, null, null, null, it, null) },
+                    colors = SliderDefaults.colors(thumbColor = BrightGold, activeTrackColor = AntiqueGold)
+                )
+                Text("Voice Style", color = WarmCream, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VoiceStyle.entries.forEach { st ->
+                        FilterChip(
+                            selected = preferences.voiceStyle == st,
+                            onClick = { onUpdateAudio(null, null, null, null, null, null, null, st) },
+                            label = { Text(st.label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AntiqueGold, selectedLabelColor = ObsidianEmerald)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onTestVoice,
+                    border = BorderStroke(1.dp, BrightGold),
+                    modifier = Modifier.height(48.dp).testTag("btn_test_voice")
+                ) {
+                    Text("Test Voice Announcement", color = BrightGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = SurfaceEmerald,
@@ -459,193 +446,23 @@ fun SettingsScreen(
             Column(modifier = Modifier.padding(14.dp)) {
                 Text("Sound & Feedback", fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 15.sp)
                 RuleToggle("Sound Effects", "Card snaps, chimes, and victory fanfare", preferences.sfxEnabled) {
-                    onUpdateAudio(it, null, null, null, null)
+                    onUpdateAudio(it, null, null, null, null, null, null, null)
                 }
                 Text("SFX Volume: ${(preferences.sfxVolume * 100).toInt()}%", color = WarmCream, fontSize = 12.sp)
                 Slider(
                     value = preferences.sfxVolume,
-                    onValueChange = { onUpdateAudio(null, it, null, null, null) },
+                    onValueChange = { onUpdateAudio(null, it, null, null, null, null, null, null) },
                     colors = SliderDefaults.colors(thumbColor = BrightGold, activeTrackColor = AntiqueGold)
                 )
                 RuleToggle("Ambient Music", "Optional lounge soundtrack toggle", preferences.musicEnabled) {
-                    onUpdateAudio(null, null, it, null, null)
+                    onUpdateAudio(null, null, it, null, null, null, null, null)
                 }
                 RuleToggle("Vibration / Haptics", "Tactile feedback on plays and attacks", preferences.hapticsEnabled) {
-                    onUpdateAudio(null, null, null, null, it)
+                    onUpdateAudio(null, null, null, null, it, null, null, null)
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
         HouseRulesEditorCard(rules = preferences.houseRules, onUpdate = onUpdateHouseRules)
-    }
-}
-
-@Composable
-fun ProfileScreen(
-    profile: PlayerProfileEntity,
-    achievements: List<AchievementEntity>,
-    recentMatches: List<MatchHistoryEntity>,
-    onSaveProfile: (nickname: String, avatarIndex: Int) -> Unit,
-    onBack: () -> Unit
-) {
-    var nickname by remember(profile.nickname) { mutableStateOf(profile.nickname) }
-    var selectedAvatar by remember(profile.avatarIndex) { mutableIntStateOf(profile.avatarIndex) }
-
-    ScreenShell("PLAYER PROFILE", "Stats, Level, Trophies & History", onBack) {
-        // Banner
-        Box(modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(18.dp))) {
-            Image(
-                painter = painterResource(id = R.drawable.img_tournament_banner),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ObsidianEmerald.copy(alpha = 0.55f))
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PlayerAvatarView(avatarIndex = selectedAvatar, size = 64.dp, isActiveTurn = true)
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(profile.nickname, fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 18.sp)
-                    Text("Level ${profile.level} • ${profile.coins} Coins", color = WarmCream, fontSize = 12.sp)
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { profile.xpInLevel / 250f },
-                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                        color = BrightGold,
-                        trackColor = ObsidianEmerald
-                    )
-                    Text("${profile.xpInLevel}/250 XP to Level ${profile.level + 1}", color = WarmCream.copy(alpha = 0.75f), fontSize = 10.sp)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Edit Profile
-        Surface(shape = RoundedCornerShape(18.dp), color = SurfaceEmerald, border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text("Edit Nickname & Avatar", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { nickname = it.take(18) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("input_nickname"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BrightGold,
-                        unfocusedBorderColor = AntiqueGold.copy(alpha = 0.5f),
-                        focusedTextColor = WarmCream,
-                        unfocusedTextColor = WarmCream
-                    )
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    (0..3).forEach { idx ->
-                        PlayerAvatarView(
-                            avatarIndex = idx,
-                            size = 52.dp,
-                            isActiveTurn = selectedAvatar == idx,
-                            modifier = Modifier.clickable { selectedAvatar = idx }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                GoldLuxuryButton(
-                    text = "SAVE PROFILE",
-                    height = 48.dp,
-                    testTag = "btn_save_profile",
-                    onClick = { onSaveProfile(nickname, selectedAvatar) }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // Stats Grid
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatCard("GAMES", "${profile.totalGames}", Modifier.weight(1f))
-            StatCard("WINS", "${profile.wins}", Modifier.weight(1f))
-            StatCard("WIN %", "${profile.winRatePercent}%", Modifier.weight(1f))
-            StatCard("BEST STREAK", "${profile.bestStreak}", Modifier.weight(1f))
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Text("Achievements", fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 15.sp)
-        Spacer(Modifier.height(6.dp))
-        achievements.forEach { ach ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (ach.unlocked) SurfaceEmerald else DeepEmerald,
-                border = BorderStroke(1.dp, if (ach.unlocked) SuccessJade else AntiqueGold.copy(alpha = 0.2f)),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-            ) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        if (ach.unlocked) Icons.Default.EmojiEvents else Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = if (ach.unlocked) BrightGold else WarmCream.copy(alpha = 0.4f)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(ach.title, color = WarmCream, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(ach.description, color = WarmCream.copy(alpha = 0.65f), fontSize = 11.sp)
-                    }
-                    Text(
-                        if (ach.unlocked) "UNLOCKED" else "+${ach.rewardCoins}c",
-                        color = if (ach.unlocked) SuccessJade else BrightGold,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
-                    )
-                }
-            }
-        }
-
-        if (recentMatches.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text("Recent Matches", fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 15.sp)
-            Spacer(Modifier.height(6.dp))
-            recentMatches.take(8).forEach { m ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .background(DeepEmerald, RoundedCornerShape(12.dp))
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("${m.mode} vs ${m.opponentSummary}", color = WarmCream, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("+${m.xpEarned} XP • +${m.coinsEarned} coins", color = AntiqueGold, fontSize = 10.sp)
-                    }
-                    Text(
-                        if (m.won) "WIN" else "LOSS",
-                        color = if (m.won) SuccessJade else AlertRed,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceEmerald,
-        border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.35f))
-    ) {
-        Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, color = BrightGold, fontFamily = OutfitFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(label, color = WarmCream.copy(alpha = 0.68f), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        }
     }
 }

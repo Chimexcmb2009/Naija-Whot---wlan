@@ -1,14 +1,18 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.WhotApplication
+import com.example.audio.VoiceStyle
 import com.example.data.AchievementEntity
 import com.example.data.AppPreferences
 import com.example.data.CardBackTheme
 import com.example.data.MatchHistoryEntity
 import com.example.data.PlayerProfileEntity
+import com.example.data.ProfilePhotoManager
 import com.example.data.TableTheme
 import com.example.game.AiDifficulty
 import com.example.game.AnnouncementType
@@ -18,13 +22,22 @@ import com.example.game.GameState
 import com.example.game.HouseRules
 import com.example.game.MoveResult
 import com.example.game.PlayerState
+import com.example.game.RankingSystem
 import com.example.game.SoundHint
+import com.example.game.SpecialEffect
 import com.example.game.TournamentManager
-import com.example.game.UnconfiguredOnlineService
 import com.example.game.WhotAi
+import com.example.game.WhotCard
 import com.example.game.WhotEngine
 import com.example.game.WhotShape
 import com.example.network.LanConnectionState
+import com.example.network.LobbyNotification
+import com.example.network.LobbyVoiceType
+import com.example.network.NetworkStatus
+import com.example.online.OnlineAuthHelper
+import com.example.online.OnlineProfile
+import com.example.online.OnlineRoom
+import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,8 +56,12 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = app.repository
     private val settings = app.settingsDataStore
     val soundEngine = app.soundEngine
+    val voiceEngine = app.voiceEngine
+    val connectivityMonitor = app.connectivityMonitor
     val networkManager = app.networkManager
-    private val onlineService = UnconfiguredOnlineService()
+    val onlineRepository = app.onlineRepository
+
+    val networkStatus: StateFlow<NetworkStatus> = connectivityMonitor.status
 
     val profile: StateFlow<PlayerProfileEntity> = repository.profile
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerProfileEntity())
@@ -68,24 +85,59 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
     val lanState: StateFlow<LanConnectionState> = networkManager.connectionState
     val localNetworkPlayerId: StateFlow<String?> = networkManager.localPlayerId
 
+    private val _lobbyNotification = MutableStateFlow<LobbyNotification?>(null)
+    val lobbyNotification: StateFlow<LobbyNotification?> = _lobbyNotification.asStateFlow()
+
     private val _localGameState = MutableStateFlow<GameState?>(null)
     val activeGameState: StateFlow<GameState?> = _localGameState.asStateFlow()
 
     private val _isLanSession = MutableStateFlow(false)
     val isLanSession: StateFlow<Boolean> = _isLanSession.asStateFlow()
 
+    private val _isOnlineSession = MutableStateFlow(false)
+    val isOnlineSession: StateFlow<Boolean> = _isOnlineSession.asStateFlow()
+
     private val _feedbackMessage = MutableSharedFlow<String>(extraBufferCapacity = 10)
     val feedbackMessage: SharedFlow<String> = _feedbackMessage.asSharedFlow()
-
-    private val _onlineStatus = MutableStateFlow<String?>(null)
-    val onlineStatus: StateFlow<String?> = _onlineStatus.asStateFlow()
 
     private val _localPlayerId = MutableStateFlow("local_human")
     val localPlayerId: StateFlow<String> = _localPlayerId.asStateFlow()
 
+    // --- ONLINE STATE ---
+    private val _firebaseUser = MutableStateFlow<FirebaseUser?>(OnlineAuthHelper.currentUser)
+    val firebaseUser: StateFlow<FirebaseUser?> = _firebaseUser.asStateFlow()
+
+    private val _onlineBusy = MutableStateFlow(false)
+    val onlineBusy: StateFlow<Boolean> = _onlineBusy.asStateFlow()
+
+    private val _onlineError = MutableStateFlow<String?>(null)
+    val onlineError: StateFlow<String?> = _onlineError.asStateFlow()
+
+    private val _onlineRooms = MutableStateFlow<List<OnlineRoom>>(emptyList())
+    val onlineRooms: StateFlow<List<OnlineRoom>> = _onlineRooms.asStateFlow()
+
+    private val _activeOnlineRoom = MutableStateFlow<OnlineRoom?>(null)
+    val activeOnlineRoom: StateFlow<OnlineRoom?> = _activeOnlineRoom.asStateFlow()
+
+    private val _myOnlineHand = MutableStateFlow<List<WhotCard>>(emptyList())
+    val myOnlineHand: StateFlow<List<WhotCard>> = _myOnlineHand.asStateFlow()
+
+    private val _leaderboard = MutableStateFlow<List<OnlineProfile>>(emptyList())
+    val leaderboard: StateFlow<List<OnlineProfile>> = _leaderboard.asStateFlow()
+
+    private val _leaderboardRegion = MutableStateFlow("GLOBAL")
+    val leaderboardRegion: StateFlow<String> = _leaderboardRegion.asStateFlow()
+
     private var aiTurnJob: Job? = null
+    private var onlineAiJob: Job? = null
+    private var onlineRoomsJob: Job? = null
+    private var onlineLeaderboardJob: Job? = null
+    private var activeRoomJob: Job? = null
+    private var myHandJob: Job? = null
     private var lastRecordedGameId: String? = null
     private var lastPlayedBannerId: Long = -1L
+    private var lastTurnVoiceKey: String = ""
+    private var pendingOnlineWhotCard: WhotCard? = null
 
     init {
         viewModelScope.launch {
@@ -93,6 +145,9 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 soundEngine.sfxEnabled = pref.sfxEnabled
                 soundEngine.sfxVolume = pref.sfxVolume
                 soundEngine.hapticsEnabled = pref.hapticsEnabled
+                voiceEngine.enabled = pref.voiceEnabled
+                voiceEngine.volume = pref.voiceVolume
+                voiceEngine.style = pref.voiceStyle
             }
         }
         viewModelScope.launch {
@@ -103,8 +158,9 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                     val bannerId = lanGame.lastActionBanner?.id ?: -1L
                     if (bannerId > lastPlayedBannerId) {
                         lastPlayedBannerId = bannerId
+                        announceGameBannerIfNeeded(lanGame)
                         if (lanGame.phase == GamePhase.ROUND_OVER) {
-                            handleRoundOverStats(lanGame)
+                            handleRoundOverStats(lanGame, isCompetitive = true)
                         } else {
                             soundEngine.playSound(SoundHint.CARD_PLAY)
                         }
@@ -114,13 +170,30 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            networkManager.lobbyNotifications.collect { notif ->
+                _lobbyNotification.value = notif
+                when (notif.voiceType) {
+                    LobbyVoiceType.PLAYER_JOINED -> voiceEngine.announcePlayerJoined(notif.subjectName)
+                    LobbyVoiceType.PLAYER_LEFT -> voiceEngine.announcePlayerLeft(notif.subjectName)
+                    LobbyVoiceType.WAITING -> voiceEngine.announceWaiting(notif.remainingSlots)
+                    LobbyVoiceType.ROOM_FULL -> voiceEngine.announceRoomFull()
+                    LobbyVoiceType.GAME_STARTING -> voiceEngine.announceGameStarting()
+                    LobbyVoiceType.NONE -> Unit
+                }
+            }
+        }
+        viewModelScope.launch {
             networkManager.toastErrors.collect { err ->
                 _feedbackMessage.tryEmit(err)
             }
         }
+        // Start online listeners only when already signed in & online
+        if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+            attachOnlineDirectoryListeners()
+        }
     }
 
-    // --- STARTING GAMES ---
+    // --- STARTING OFFLINE / SINGLE-PLAYER GAMES ---
 
     fun startSinglePlayerGame(
         mode: GameMode,
@@ -129,33 +202,40 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         customRules: HouseRules? = null
     ) {
         aiTurnJob?.cancel()
+        stopOnlineSessionListeners()
         networkManager.stopAll()
         _isLanSession.value = false
+        _isOnlineSession.value = false
         _localPlayerId.value = "local_human"
         lastRecordedGameId = null
         lastPlayedBannerId = -1L
+        lastTurnVoiceKey = ""
 
         val p = profile.value
-        val aiNames = listOf("Adaeze", "Emeka", "Zainab")
+        val aiNames = listOf("Adaeze", "Emeka", "Zainab", "Chinedu")
         val human = PlayerState(
             id = "local_human",
             name = p.nickname.ifEmpty { "You" },
             avatarIndex = p.avatarIndex,
+            photoBase64 = p.customPhotoBase64,
+            eloRating = p.eloRating,
             isAi = false,
             isHost = true
         )
         val count = when (mode) {
             GameMode.TOURNAMENT -> 3
             GameMode.PRACTICE -> 1
-            else -> opponentCount.coerceIn(1, 3)
+            else -> opponentCount.coerceIn(1, 4) // Up to 5 total players!
         }
+        val effectiveDiff = if (mode == GameMode.PRACTICE) AiDifficulty.EASY else difficulty
         val opponents = (0 until count).map { idx ->
             PlayerState(
                 id = "ai_${idx + 1}",
                 name = aiNames[idx % aiNames.size],
                 avatarIndex = (idx + 1) % 4,
+                eloRating = RankingSystem.aiEloForDifficulty(effectiveDiff) + (idx * 25 - 20),
                 isAi = true,
-                difficulty = if (mode == GameMode.PRACTICE) AiDifficulty.EASY else difficulty
+                difficulty = effectiveDiff
             )
         }
         val rules = customRules ?: preferences.value.houseRules
@@ -166,6 +246,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         )
         _localGameState.value = state
         soundEngine.playSound(SoundHint.CARD_DEAL)
+        voiceEngine.announceGameStarting()
         scheduleAiTurnIfNeeded(state)
     }
 
@@ -193,6 +274,15 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             networkManager.hostRematch()
             return
         }
+        if (_isOnlineSession.value) {
+            val room = _activeOnlineRoom.value ?: return
+            if (room.hostId == _firebaseUser.value?.uid) {
+                viewModelScope.launch {
+                    onlineRepository.startOnlineMatch(room, fillEmptyWithAi = true, aiDifficulty = AiDifficulty.NORMAL)
+                }
+            }
+            return
+        }
         val prev = _localGameState.value ?: return
         if (prev.mode == GameMode.TOURNAMENT) {
             startNextTournamentRound()
@@ -212,9 +302,20 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun leaveGame() {
         aiTurnJob?.cancel()
+        onlineAiJob?.cancel()
         if (_isLanSession.value) {
             networkManager.stopAll()
             _isLanSession.value = false
+        }
+        if (_isOnlineSession.value) {
+            val roomId = _activeOnlineRoom.value?.id
+            if (roomId != null) {
+                viewModelScope.launch { onlineRepository.closeRoomAsHost(roomId) }
+            }
+            stopOnlineSessionListeners()
+            _isOnlineSession.value = false
+            _activeOnlineRoom.value = null
+            _myOnlineHand.value = emptyList()
         }
         _localGameState.value = null
     }
@@ -223,6 +324,23 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playCard(cardId: String) {
         val state = _localGameState.value ?: return
+        if (_isOnlineSession.value) {
+            val room = _activeOnlineRoom.value ?: return
+            val card = _myOnlineHand.value.firstOrNull { it.id == cardId } ?: return
+            if (card.shape == WhotShape.WHOT) {
+                pendingOnlineWhotCard = card
+                _localGameState.value = state.copy(phase = GamePhase.AWAITING_WHOT_SHAPE, pendingWhotPlayerId = _localPlayerId.value)
+                soundEngine.playSound(SoundHint.WHOT_CALL)
+                voiceEngine.announceSpecialCard(SpecialEffect.WHOT_WILD)
+                return
+            }
+            viewModelScope.launch {
+                val res = onlineRepository.playOnlineCard(room, _myOnlineHand.value, card, null)
+                if (res.isSuccess) soundEngine.playSound(SoundHint.CARD_PLAY)
+                else _feedbackMessage.tryEmit(res.exceptionOrNull()?.message ?: "Could not play card.")
+            }
+            return
+        }
         if (_isLanSession.value) {
             networkManager.sendPlayCard(cardId)
             return
@@ -230,6 +348,9 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         when (val result = WhotEngine.playCard(state, _localPlayerId.value, cardId)) {
             is MoveResult.Success -> {
                 soundEngine.playSound(result.soundHint)
+                if (result.effectTriggered != SpecialEffect.NONE) {
+                    voiceEngine.announceSpecialCard(result.effectTriggered)
+                }
                 applyLocalState(result.state)
             }
             is MoveResult.Invalid -> {
@@ -241,13 +362,26 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun chooseWhotShape(shape: WhotShape) {
         val state = _localGameState.value ?: return
+        if (_isOnlineSession.value) {
+            val room = _activeOnlineRoom.value ?: return
+            val card = pendingOnlineWhotCard ?: return
+            pendingOnlineWhotCard = null
+            viewModelScope.launch {
+                val res = onlineRepository.playOnlineCard(room, _myOnlineHand.value, card, shape)
+                if (res.isSuccess) voiceEngine.announceWhotShape(shape.displayName)
+                else _feedbackMessage.tryEmit(res.exceptionOrNull()?.message ?: "Move failed.")
+            }
+            return
+        }
         if (_isLanSession.value) {
             networkManager.sendChooseWhotShape(shape)
+            voiceEngine.announceWhotShape(shape.displayName)
             return
         }
         when (val result = WhotEngine.chooseWhotShape(state, _localPlayerId.value, shape)) {
             is MoveResult.Success -> {
                 soundEngine.playSound(result.soundHint)
+                voiceEngine.announceWhotShape(shape.displayName)
                 applyLocalState(result.state)
             }
             is MoveResult.Invalid -> _feedbackMessage.tryEmit(result.reason)
@@ -256,6 +390,15 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun drawMarket() {
         val state = _localGameState.value ?: return
+        if (_isOnlineSession.value) {
+            val room = _activeOnlineRoom.value ?: return
+            viewModelScope.launch {
+                val res = onlineRepository.drawOnlineMarket(room, _myOnlineHand.value)
+                if (res.isSuccess) soundEngine.playSound(SoundHint.CARD_DRAW)
+                else _feedbackMessage.tryEmit(res.exceptionOrNull()?.message ?: "Could not draw card.")
+            }
+            return
+        }
         if (_isLanSession.value) {
             networkManager.sendDrawMarket()
             return
@@ -271,6 +414,16 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun announce(type: AnnouncementType) {
         val state = _localGameState.value ?: return
+        when (type) {
+            AnnouncementType.LAST_CARD -> voiceEngine.announceLastCard()
+            AnnouncementType.SEMI_LAST -> voiceEngine.announceSemiLast()
+            AnnouncementType.CHECK_UP -> voiceEngine.announceCheckUp(profile.value.nickname, true)
+        }
+        if (_isOnlineSession.value) {
+            soundEngine.playSound(SoundHint.ANNOUNCEMENT)
+            _feedbackMessage.tryEmit(type.label)
+            return
+        }
         if (_isLanSession.value) {
             networkManager.sendAnnouncement(type)
             return
@@ -292,9 +445,33 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         }
         _localGameState.value = processed
         if (processed.phase == GamePhase.ROUND_OVER) {
-            handleRoundOverStats(processed)
+            val isCompetitive = processed.mode != GameMode.PRACTICE
+            handleRoundOverStats(processed, isCompetitive = isCompetitive)
         } else {
+            maybeAnnounceYourTurn(processed)
             scheduleAiTurnIfNeeded(processed)
+        }
+    }
+
+    private fun maybeAnnounceYourTurn(state: GameState) {
+        if (state.phase != GamePhase.PLAYING) return
+        val key = "${state.gameId}_${state.turnNumber}_${state.currentPlayer.id}"
+        if (key != lastTurnVoiceKey && state.currentPlayer.id == _localPlayerId.value && state.turnNumber > 1) {
+            lastTurnVoiceKey = key
+            voiceEngine.announceYourTurn()
+        }
+    }
+
+    private fun announceGameBannerIfNeeded(state: GameState) {
+        val banner = state.lastActionBanner ?: return
+        when (banner.effect) {
+            SpecialEffect.HOLD_ON,
+            SpecialEffect.PICK_TWO,
+            SpecialEffect.PICK_THREE,
+            SpecialEffect.SUSPENSION,
+            SpecialEffect.GENERAL_MARKET,
+            SpecialEffect.WHOT_WILD -> voiceEngine.announceSpecialCard(banner.effect)
+            SpecialEffect.NONE -> Unit
         }
     }
 
@@ -305,7 +482,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         if (!current.isAi) return
 
         aiTurnJob = viewModelScope.launch {
-            delay(880L)
+            delay(850L)
             val latest = _localGameState.value ?: return@launch
             if (latest.phase != GamePhase.PLAYING || !latest.currentPlayer.isAi) return@launch
             val decision = WhotAi.chooseMove(latest, latest.currentPlayerIndex)
@@ -316,6 +493,11 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                     working = annRes.state
                     _localGameState.value = working
                     soundEngine.playSound(SoundHint.ANNOUNCEMENT)
+                    when (ann) {
+                        AnnouncementType.LAST_CARD -> voiceEngine.announceLastCard()
+                        AnnouncementType.SEMI_LAST -> voiceEngine.announceSemiLast()
+                        AnnouncementType.CHECK_UP -> Unit
+                    }
                     delay(420L)
                 }
             }
@@ -326,44 +508,79 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (result is MoveResult.Success) {
                 soundEngine.playSound(result.soundHint)
+                if (result.effectTriggered != SpecialEffect.NONE) {
+                    voiceEngine.announceSpecialCard(result.effectTriggered)
+                }
                 applyLocalState(result.state)
             }
         }
     }
 
-    private fun handleRoundOverStats(state: GameState) {
+    private fun handleRoundOverStats(state: GameState, isCompetitive: Boolean) {
         if (lastRecordedGameId == state.gameId) return
         lastRecordedGameId = state.gameId
         val localId = _localPlayerId.value
         val humanWon = state.winnerId == localId
         val isChampion = state.tournamentChampionId == localId
         val human = state.players.firstOrNull { it.id == localId }
-        val opps = state.players.filter { it.id != localId }.joinToString(", ") { it.name }
+        val opps = state.players.filter { it.id != localId }
+        val oppsSummary = opps.joinToString(", ") { it.name }
+        val avgOppElo = if (opps.isEmpty()) 1000 else opps.map { it.eloRating }.average().toInt()
+        val anyDisconnect = opps.any { !it.isConnected && !it.isAi }
+        val eloDelta = RankingSystem.calculateEloDelta(
+            playerElo = profile.value.eloRating,
+            averageOpponentElo = avgOppElo,
+            won = humanWon,
+            isValidCompetitiveMatch = isCompetitive && !anyDisconnect,
+            isTournament = state.mode == GameMode.TOURNAMENT
+        )
 
         soundEngine.playSound(if (humanWon) SoundHint.VICTORY else SoundHint.DEFEAT)
+        val winnerName = state.winner?.name ?: "Champion"
+        voiceEngine.announceCheckUp(winnerName, humanWon)
+
         viewModelScope.launch {
             repository.recordMatchResult(
                 mode = state.mode.label,
-                opponentSummary = opps.ifEmpty { "Opponents" },
+                opponentSummary = oppsSummary.ifEmpty { "Opponents" },
                 won = humanWon,
                 remainingCards = human?.cardCount ?: 0,
+                eloDelta = eloDelta,
                 isTournamentChampion = isChampion
             )
+            // Sync updated Elo to online profile if signed in & online
+            if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+                syncOnlineProfile()
+            }
         }
     }
 
     // --- LOCAL MULTIPLAYER CONTROLS ---
 
-    fun hostLocalRoom(roomName: String, maxPlayers: Int, rules: HouseRules) {
+    fun hostLocalRoom(
+        roomName: String,
+        maxPlayers: Int,
+        isPublic: Boolean,
+        password: String,
+        aiDifficulty: AiDifficulty,
+        rules: HouseRules
+    ) {
         val p = profile.value
         _isLanSession.value = true
+        _isOnlineSession.value = false
         lastRecordedGameId = null
         lastPlayedBannerId = -1L
+        voiceEngine.resetWaitingGuard()
         networkManager.startHosting(
             roomName = roomName,
             hostNickname = p.nickname,
             hostAvatarIndex = p.avatarIndex,
-            maxPlayers = maxPlayers,
+            hostPhotoBase64 = p.customPhotoBase64,
+            hostElo = p.eloRating,
+            maxPlayers = maxPlayers.coerceIn(2, 5),
+            isPublic = isPublic,
+            roomPassword = password,
+            aiDifficulty = aiDifficulty,
             houseRules = rules
         )
     }
@@ -373,16 +590,20 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         networkManager.startDiscovery()
     }
 
-    fun joinLocalRoom(hostIp: String, port: Int = 45455) {
+    fun joinLocalRoom(hostIp: String, port: Int = 45455, password: String = "") {
         val p = profile.value
         _isLanSession.value = true
+        _isOnlineSession.value = false
         lastRecordedGameId = null
         lastPlayedBannerId = -1L
         networkManager.joinRoom(
             hostIp = hostIp,
             port = port,
             nickname = p.nickname,
-            avatarIndex = p.avatarIndex
+            avatarIndex = p.avatarIndex,
+            photoBase64 = p.customPhotoBase64,
+            eloRating = p.eloRating,
+            roomPassword = password
         )
     }
 
@@ -392,24 +613,298 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelLan() {
         networkManager.stopAll()
+        _lobbyNotification.value = null
         _isLanSession.value = false
     }
 
-    // --- ONLINE ARCHITECTURE STATUS ---
+    // --- ONLINE MULTIPLAYER CONTROLS ---
 
-    fun tryOnlineQuickMatch() {
+    fun signInOnline(context: Context) {
+        if (!networkStatus.value.isOnline) {
+            _onlineError.value = "You are offline. Connect to the internet for Online Arena or play Local Wi-Fi."
+            return
+        }
         viewModelScope.launch {
-            val res = onlineService.findQuickMatch(preferences.value.houseRules)
-            _onlineStatus.value = res.exceptionOrNull()?.message
+            _onlineBusy.value = true
+            _onlineError.value = null
+            val res = OnlineAuthHelper.signInWithGoogle(context)
+            _onlineBusy.value = false
+            res.onSuccess { user ->
+                _firebaseUser.value = user
+                syncOnlineProfile()
+                attachOnlineDirectoryListeners()
+            }.onFailure { err ->
+                _onlineError.value = err.message
+            }
         }
     }
 
-    // --- PROFILE, CUSTOMIZATION, SETTINGS ---
-
-    fun updateProfile(nickname: String, avatarIndex: Int) {
+    fun signOutOnline(context: Context) {
         viewModelScope.launch {
-            repository.updateNicknameAndAvatar(nickname, avatarIndex)
+            stopOnlineSessionListeners()
+            onlineRoomsJob?.cancel()
+            onlineLeaderboardJob?.cancel()
+            OnlineAuthHelper.signOut(context)
+            _firebaseUser.value = null
+            _onlineRooms.value = emptyList()
+            _leaderboard.value = emptyList()
+            _activeOnlineRoom.value = null
+            _isOnlineSession.value = false
+        }
+    }
+
+    fun setLeaderboardRegion(region: String) {
+        _leaderboardRegion.value = region
+        if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+            onlineLeaderboardJob?.cancel()
+            onlineLeaderboardJob = viewModelScope.launch {
+                onlineRepository.observeLeaderboard(region).collect { _leaderboard.value = it }
+            }
+        }
+    }
+
+    fun attachOnlineDirectoryListeners() {
+        if (_firebaseUser.value == null || !networkStatus.value.isOnline) return
+        onlineRoomsJob?.cancel()
+        onlineRoomsJob = viewModelScope.launch {
+            onlineRepository.observeWaitingRooms().collect { _onlineRooms.value = it }
+        }
+        onlineLeaderboardJob?.cancel()
+        onlineLeaderboardJob = viewModelScope.launch {
+            onlineRepository.observeLeaderboard(_leaderboardRegion.value).collect { _leaderboard.value = it }
+        }
+    }
+
+    fun syncOnlineProfile() {
+        val p = profile.value
+        if (_firebaseUser.value == null || !networkStatus.value.isOnline) return
+        viewModelScope.launch {
+            onlineRepository.upsertProfile(
+                nickname = p.nickname,
+                avatarIndex = p.avatarIndex,
+                photoBase64 = p.customPhotoBase64,
+                regionCode = p.regionCode,
+                eloRating = p.eloRating,
+                wins = p.wins,
+                losses = p.losses,
+                tournamentsWon = p.tournamentsWon,
+                level = p.level
+            )
+        }
+    }
+
+    fun createOnlineRoom(
+        roomName: String,
+        maxPlayers: Int,
+        isPublic: Boolean,
+        isRanked: Boolean,
+        password: String
+    ) {
+        val p = profile.value
+        viewModelScope.launch {
+            _onlineBusy.value = true
+            _onlineError.value = null
+            val res = onlineRepository.createRoom(
+                roomName = roomName,
+                nickname = p.nickname,
+                avatarIndex = p.avatarIndex,
+                photoBase64 = p.customPhotoBase64,
+                eloRating = p.eloRating,
+                maxPlayers = maxPlayers,
+                isPublic = isPublic,
+                isRanked = isRanked,
+                roomPassword = password
+            )
+            _onlineBusy.value = false
+            res.onSuccess { enterOnlineRoom(it) }
+                .onFailure { _onlineError.value = it.message }
+        }
+    }
+
+    fun startOnlineQuickMatch(isRanked: Boolean) {
+        val p = profile.value
+        viewModelScope.launch {
+            _onlineBusy.value = true
+            _onlineError.value = null
+            _feedbackMessage.tryEmit("Searching for players...")
+            val res = onlineRepository.findQuickMatch(
+                nickname = p.nickname,
+                avatarIndex = p.avatarIndex,
+                photoBase64 = p.customPhotoBase64,
+                eloRating = p.eloRating,
+                isRanked = isRanked
+            )
+            _onlineBusy.value = false
+            res.onSuccess {
+                voiceEngine.announceGameStarting()
+                enterOnlineRoom(it)
+            }.onFailure { _onlineError.value = it.message }
+        }
+    }
+
+    fun joinOnlineRoomByCode(code: String, password: String) {
+        val p = profile.value
+        viewModelScope.launch {
+            _onlineBusy.value = true
+            _onlineError.value = null
+            val res = onlineRepository.joinRoomByCode(
+                roomCode = code,
+                roomPassword = password,
+                nickname = p.nickname,
+                avatarIndex = p.avatarIndex,
+                photoBase64 = p.customPhotoBase64,
+                eloRating = p.eloRating
+            )
+            _onlineBusy.value = false
+            res.onSuccess { enterOnlineRoom(it) }
+                .onFailure { _onlineError.value = it.message }
+        }
+    }
+
+    fun joinOnlineRoom(room: OnlineRoom, password: String = "") {
+        val p = profile.value
+        viewModelScope.launch {
+            _onlineBusy.value = true
+            _onlineError.value = null
+            val res = onlineRepository.joinExistingRoom(
+                room = room,
+                roomPassword = password,
+                nickname = p.nickname,
+                avatarIndex = p.avatarIndex,
+                photoBase64 = p.customPhotoBase64,
+                eloRating = p.eloRating
+            )
+            _onlineBusy.value = false
+            res.onSuccess { enterOnlineRoom(it) }
+                .onFailure { _onlineError.value = it.message }
+        }
+    }
+
+    fun startOnlineMatch(fillEmptyWithAi: Boolean, aiDifficulty: AiDifficulty = AiDifficulty.NORMAL) {
+        val room = _activeOnlineRoom.value ?: return
+        viewModelScope.launch {
+            _onlineBusy.value = true
+            val res = onlineRepository.startOnlineMatch(room, fillEmptyWithAi, aiDifficulty)
+            _onlineBusy.value = false
+            res.onSuccess { voiceEngine.announceGameStarting() }
+                .onFailure { _onlineError.value = it.message }
+        }
+    }
+
+    fun leaveOnlineRoom() {
+        val roomId = _activeOnlineRoom.value?.id
+        if (roomId != null) {
+            viewModelScope.launch { onlineRepository.closeRoomAsHost(roomId) }
+        }
+        stopOnlineSessionListeners()
+        _activeOnlineRoom.value = null
+        _myOnlineHand.value = emptyList()
+        _isOnlineSession.value = false
+    }
+
+    private fun enterOnlineRoom(room: OnlineRoom) {
+        stopOnlineSessionListeners()
+        networkManager.stopAll()
+        _isLanSession.value = false
+        _isOnlineSession.value = true
+        _activeOnlineRoom.value = room
+        _localPlayerId.value = _firebaseUser.value?.uid ?: ""
+        lastRecordedGameId = null
+        lastPlayedBannerId = -1L
+
+        activeRoomJob = viewModelScope.launch {
+            onlineRepository.observeRoom(room.id).collect { liveRoom ->
+                if (liveRoom != null) {
+                    _activeOnlineRoom.value = liveRoom
+                    if (liveRoom.status == "PLAYING" || liveRoom.status == "ROUND_OVER") {
+                        val mapped = onlineRepository.mapRoomToGameState(liveRoom, _myOnlineHand.value)
+                        _localGameState.value = mapped
+                        if (liveRoom.eventSequence > lastPlayedBannerId) {
+                            lastPlayedBannerId = liveRoom.eventSequence
+                            if (liveRoom.status == "ROUND_OVER") {
+                                handleRoundOverStats(mapped, isCompetitive = liveRoom.isRanked)
+                            } else {
+                                soundEngine.playSound(SoundHint.CARD_PLAY)
+                                maybeAnnounceYourTurn(mapped)
+                            }
+                        }
+                        maybeRunOnlineAiTurn(liveRoom)
+                    }
+                }
+            }
+        }
+        myHandJob = viewModelScope.launch {
+            onlineRepository.observeMyHand(room.id).collect { hand ->
+                _myOnlineHand.value = hand
+                val currentRoom = _activeOnlineRoom.value
+                if (currentRoom != null && (currentRoom.status == "PLAYING" || currentRoom.status == "ROUND_OVER")) {
+                    _localGameState.value = onlineRepository.mapRoomToGameState(currentRoom, hand)
+                }
+            }
+        }
+    }
+
+    private fun maybeRunOnlineAiTurn(room: OnlineRoom) {
+        val uid = _firebaseUser.value?.uid ?: return
+        if (room.hostId != uid || room.status != "PLAYING") return
+        val activePlayer = room.playersData.getOrNull(room.currentPlayerIndex) ?: return
+        if (!activePlayer.isAi) return
+        onlineAiJob?.cancel()
+        onlineAiJob = viewModelScope.launch {
+            delay(1050L)
+            val latest = _activeOnlineRoom.value ?: return@launch
+            if (latest.id == room.id && latest.eventSequence == room.eventSequence) {
+                onlineRepository.executeOnlineAiTurn(latest, AiDifficulty.NORMAL)
+            }
+        }
+    }
+
+    private fun stopOnlineSessionListeners() {
+        activeRoomJob?.cancel()
+        myHandJob?.cancel()
+        onlineAiJob?.cancel()
+        pendingOnlineWhotCard = null
+    }
+
+    // --- PROFILE, PHOTOS, CUSTOMIZATION, SETTINGS ---
+
+    fun updateProfile(nickname: String, avatarIndex: Int, regionCode: String? = null) {
+        viewModelScope.launch {
+            repository.updateProfile(nickname, avatarIndex, regionCode)
+            if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+                syncOnlineProfile()
+            }
             _feedbackMessage.tryEmit("Profile saved!")
+        }
+    }
+
+    fun saveCustomPhoto(bitmap: Bitmap) {
+        viewModelScope.launch {
+            val base64 = try {
+                ProfilePhotoManager.saveLocalProfilePhoto(app, bitmap).second
+            } catch (_: Exception) {
+                null
+            }
+            if (base64 != null) {
+                repository.updateProfilePhoto(base64)
+                if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+                    syncOnlineProfile()
+                }
+                _feedbackMessage.tryEmit("Profile photo updated!")
+            } else {
+                _feedbackMessage.tryEmit("Could not save profile photo.")
+            }
+        }
+    }
+
+    fun removeCustomPhoto() {
+        viewModelScope.launch {
+            ProfilePhotoManager.deleteLocalProfilePhoto(app)
+            repository.updateProfilePhoto(null)
+            if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+                syncOnlineProfile()
+            }
+            _feedbackMessage.tryEmit("Profile photo removed.")
         }
     }
 
@@ -460,11 +955,27 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         sfxVolume: Float? = null,
         musicEnabled: Boolean? = null,
         musicVolume: Float? = null,
-        hapticsEnabled: Boolean? = null
+        hapticsEnabled: Boolean? = null,
+        voiceEnabled: Boolean? = null,
+        voiceVolume: Float? = null,
+        voiceStyle: VoiceStyle? = null
     ) {
         viewModelScope.launch {
-            settings.updateAudio(sfxEnabled, sfxVolume, musicEnabled, musicVolume, hapticsEnabled)
+            settings.updateAudio(
+                sfxEnabled = sfxEnabled,
+                sfxVolume = sfxVolume,
+                musicEnabled = musicEnabled,
+                musicVolume = musicVolume,
+                hapticsEnabled = hapticsEnabled,
+                voiceEnabled = voiceEnabled,
+                voiceVolume = voiceVolume,
+                voiceStyle = voiceStyle
+            )
         }
+    }
+
+    fun testVoiceAnnouncement() {
+        voiceEngine.speak("Welcome to Naija Whot Unleashed! Check up!", flush = true)
     }
 
     fun updateHouseRules(rules: HouseRules) {
@@ -479,6 +990,8 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         aiTurnJob?.cancel()
+        onlineAiJob?.cancel()
+        stopOnlineSessionListeners()
         networkManager.stopAll()
     }
 }

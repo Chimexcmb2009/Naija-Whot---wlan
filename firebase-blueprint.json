@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "OnlineProfile": {
+      "title": "OnlineProfile",
+      "description": "Public competitive player profile without PII (no email/phone stored).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "nickname": { "type": "string", "description": "Display username (2-20 chars)." },
+        "avatarIndex": { "type": "integer", "description": "Local avatar preset index 0-3." },
+        "photoBase64": { "type": "string", "description": "Optional compressed JPEG thumbnail base64." },
+        "region": { "type": "string", "description": "Region code e.g. NG, GB, US." },
+        "eloRating": { "type": "integer", "description": "Competitive Elo rating." },
+        "wins": { "type": "integer", "description": "Online wins count." },
+        "losses": { "type": "integer", "description": "Online losses count." },
+        "tournamentsWon": { "type": "integer", "description": "Online tournaments won." },
+        "level": { "type": "integer", "description": "Player progression level." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "nickname", "avatarIndex", "region", "eloRating", "wins", "losses", "level", "createdAt", "updatedAt"]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Authoritative multiplayer Whot room state and lobby metadata.",
+      "type": "object",
+      "properties": {
+        "roomName": { "type": "string" },
+        "roomCode": { "type": "string" },
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "status": { "type": "string", "enum": ["WAITING", "PLAYING", "ROUND_OVER", "CLOSED"] },
+        "isPublic": { "type": "boolean" },
+        "isRanked": { "type": "boolean" },
+        "passwordHash": { "type": "string" },
+        "maxPlayers": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "playersData": { "type": "array" },
+        "activeShape": { "type": "string" },
+        "topCardShape": { "type": "string" },
+        "topCardNumber": { "type": "integer" },
+        "currentPlayerIndex": { "type": "integer" },
+        "marketCount": { "type": "integer" },
+        "pendingPickCount": { "type": "integer" },
+        "pendingAttackType": { "type": "string" },
+        "winnerId": { "type": "string" },
+        "roundNumber": { "type": "integer" },
+        "eventSequence": { "type": "integer" },
+        "bannerTitle": { "type": "string" },
+        "bannerSubtitle": { "type": "string" },
+        "lastMoverId": { "type": "string" },
+        "lastMovedCardShape": { "type": "string" },
+        "lastMovedCardNumber": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomName", "roomCode", "hostId", "hostName", "status", "isPublic", "isRanked", "maxPlayers", "memberUids", "createdAt", "updatedAt"]
+    },
+    "PlayerHand": {
+      "title": "PlayerHand",
+      "description": "Private player hand inside an online room (hidden from opponents).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "cards": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "roomId", "memberUids", "cards", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/online_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/OnlineProfile" },
+      "description": "Public competitive profiles and leaderboard stats."
+    },
+    "/online_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/OnlineRoom" },
+      "description": "Live online Whot rooms, lobbies, and synchronized turn state."
+    },
+    "/online_rooms/{roomId}/hands/{playerUid}": {
+      "schema": { "$ref": "#/entities/PlayerHand" },
+      "description": "Private card hand per player for anti-cheat card secrecy."
+    }
+  }
+}

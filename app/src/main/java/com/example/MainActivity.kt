@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -16,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -25,12 +25,12 @@ import com.example.game.AiDifficulty
 import com.example.game.GameMode
 import com.example.ui.WhotViewModel
 import com.example.ui.screens.CustomGameScreen
+import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.GameTableScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HowToPlayScreen
 import com.example.ui.screens.LocalMultiplayerScreen
 import com.example.ui.screens.OnlineMultiplayerScreen
-import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.NaijaWhotTheme
@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -71,8 +72,17 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
     val gameState by viewModel.activeGameState.collectAsStateWithLifecycle()
     val localPlayerId by viewModel.localPlayerId.collectAsStateWithLifecycle()
     val lanState by viewModel.lanState.collectAsStateWithLifecycle()
+    val lobbyNotification by viewModel.lobbyNotification.collectAsStateWithLifecycle()
     val isLanSession by viewModel.isLanSession.collectAsStateWithLifecycle()
-    val onlineStatus by viewModel.onlineStatus.collectAsStateWithLifecycle()
+    val isOnlineSession by viewModel.isOnlineSession.collectAsStateWithLifecycle()
+    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
+    val firebaseUser by viewModel.firebaseUser.collectAsStateWithLifecycle()
+    val onlineBusy by viewModel.onlineBusy.collectAsStateWithLifecycle()
+    val onlineError by viewModel.onlineError.collectAsStateWithLifecycle()
+    val onlineRooms by viewModel.onlineRooms.collectAsStateWithLifecycle()
+    val activeOnlineRoom by viewModel.activeOnlineRoom.collectAsStateWithLifecycle()
+    val leaderboard by viewModel.leaderboard.collectAsStateWithLifecycle()
+    val leaderboardRegion by viewModel.leaderboardRegion.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.feedbackMessage.collect { msg ->
@@ -80,12 +90,11 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
         }
     }
 
-    // Automatically jump into landscape GameTable when a LAN match begins!
-    LaunchedEffect(isLanSession, gameState?.gameId) {
-        if (isLanSession && gameState != null && navController.currentDestination?.route != Routes.GAME) {
-            navController.navigate(Routes.GAME) {
-                launchSingleTop = true
-            }
+    // Automatically jump into landscape GameTable when a LAN or Online match starts!
+    LaunchedEffect(isLanSession, isOnlineSession, gameState?.gameId, activeOnlineRoom?.status) {
+        val onlinePlaying = isOnlineSession && (activeOnlineRoom?.status == "PLAYING" || activeOnlineRoom?.status == "ROUND_OVER")
+        if ((isLanSession || onlinePlaying) && gameState != null && navController.currentDestination?.route != Routes.GAME) {
+            navController.navigate(Routes.GAME) { launchSingleTop = true }
         }
     }
 
@@ -93,7 +102,7 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { _ ->
-        Box(modifier = Modifier.fillMaxSize().padding()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
                 startDestination = Routes.HOME
@@ -101,6 +110,7 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
                 composable(Routes.HOME) {
                     HomeScreen(
                         profile = profile,
+                        networkStatus = networkStatus,
                         onPlayNow = {
                             viewModel.soundEngine.playButtonClick()
                             viewModel.startSinglePlayerGame(GameMode.QUICK_PLAY, 1, AiDifficulty.NORMAL)
@@ -177,9 +187,10 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
                         profile = profile,
                         houseRules = preferences.houseRules,
                         lanState = lanState,
+                        lobbyNotification = lobbyNotification,
                         onHostRoom = viewModel::hostLocalRoom,
                         onStartDiscovery = viewModel::startDiscovery,
-                        onJoinRoom = { ip -> viewModel.joinLocalRoom(ip) },
+                        onJoinRoom = { ip, password -> viewModel.joinLocalRoom(ip, password = password) },
                         onStartMatch = viewModel::startHostedMatch,
                         onCancelLan = viewModel::cancelLan,
                         onBack = { navController.popBackStack() }
@@ -188,12 +199,29 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
 
                 composable(Routes.ONLINE_MULTIPLAYER) {
                     OnlineMultiplayerScreen(
-                        onlineStatus = onlineStatus,
-                        onCheckOnline = viewModel::tryOnlineQuickMatch,
-                        onGoLocalMultiplayer = {
+                        profile = profile,
+                        networkStatus = networkStatus,
+                        firebaseUser = firebaseUser,
+                        isBusy = onlineBusy,
+                        errorMessage = onlineError,
+                        openRooms = onlineRooms,
+                        activeRoom = activeOnlineRoom,
+                        leaderboard = leaderboard,
+                        leaderboardRegion = leaderboardRegion,
+                        onSignIn = { viewModel.signInOnline(context) },
+                        onSignOut = { viewModel.signOutOnline(context) },
+                        onQuickMatch = viewModel::startOnlineQuickMatch,
+                        onCreateRoom = viewModel::createOnlineRoom,
+                        onJoinByCode = viewModel::joinOnlineRoomByCode,
+                        onJoinRoom = viewModel::joinOnlineRoom,
+                        onStartMatch = { fill -> viewModel.startOnlineMatch(fill) },
+                        onLeaveRoom = viewModel::leaveOnlineRoom,
+                        onLeaderboardRegionChange = viewModel::setLeaderboardRegion,
+                        onOpenLocalMultiplayer = {
                             navController.popBackStack()
                             navController.navigate(Routes.LOCAL_MULTIPLAYER)
                         },
+                        onAttachListeners = viewModel::attachOnlineDirectoryListeners,
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -229,6 +257,7 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
                     SettingsScreen(
                         preferences = preferences,
                         onUpdateAudio = viewModel::updateAudioSettings,
+                        onTestVoice = viewModel::testVoiceAnnouncement,
                         onUpdateHouseRules = viewModel::updateHouseRules,
                         onBack = { navController.popBackStack() }
                     )
@@ -240,6 +269,8 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
                         achievements = achievements,
                         recentMatches = recentMatches,
                         onSaveProfile = viewModel::updateProfile,
+                        onSavePhoto = viewModel::saveCustomPhoto,
+                        onRemovePhoto = viewModel::removeCustomPhoto,
                         onBack = { navController.popBackStack() }
                     )
                 }

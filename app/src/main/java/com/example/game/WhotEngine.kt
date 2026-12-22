@@ -214,7 +214,8 @@ object WhotEngine {
                         effect = SpecialEffect.NONE,
                         isAlert = true
                     ),
-                    recentMoveLog = logs.takeLast(10)
+                    recentMoveLog = logs.takeLast(10),
+                    lastMoveEvent = CardPlayEvent(seq, player.id, card)
                 )
                 return MoveResult.Success(nextState, SpecialEffect.NONE, drawn.size, SoundHint.PENALTY)
             }
@@ -242,6 +243,7 @@ object WhotEngine {
                     subtitle = "${player.name} wins Round ${state.roundNumber}!",
                     effect = card.effect
                 ),
+                lastMoveEvent = CardPlayEvent(seq, player.id, card),
                 recentMoveLog = logs.takeLast(10),
                 practiceHint = null
             )
@@ -266,6 +268,7 @@ object WhotEngine {
                     subtitle = "${player.name} is calling a shape",
                     effect = SpecialEffect.WHOT_WILD
                 ),
+                lastMoveEvent = CardPlayEvent(seq, player.id, card),
                 recentMoveLog = logs.takeLast(10)
             )
             return MoveResult.Success(waitingState, SpecialEffect.WHOT_WILD, penaltyApplied, SoundHint.WHOT_CALL)
@@ -372,6 +375,7 @@ object WhotEngine {
                 effect = card.effect,
                 isAlert = penaltyApplied > 0
             ),
+            lastMoveEvent = CardPlayEvent(seq, player.id, card),
             recentMoveLog = logs.takeLast(10)
         )
         if (newState.mode == GameMode.PRACTICE) {
@@ -468,6 +472,7 @@ object WhotEngine {
                 subtitle = msg,
                 effect = if (drawCount > 1) state.pendingAttackType else SpecialEffect.NONE
             ),
+            lastMoveEvent = CardPlayEvent(seq, player.id, drawn.firstOrNull() ?: WhotCard("draw_$seq", WhotShape.CIRCLE, 0), isDraw = true),
             recentMoveLog = logs
         )
         if (newState.mode == GameMode.PRACTICE) {

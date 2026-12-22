@@ -50,17 +50,6 @@ data class WhotCard(
     val pointValue: Int
         get() = if (shape == WhotShape.STAR) number * 2 else number
 
-    val effectLabel: String
-        get() = when (effect) {
-            SpecialEffect.HOLD_ON -> "HOLD ON"
-            SpecialEffect.PICK_TWO -> "PICK 2"
-            SpecialEffect.PICK_THREE -> "PICK 3"
-            SpecialEffect.SUSPENSION -> "SUSPENSION"
-            SpecialEffect.GENERAL_MARKET -> "GEN. MARKET"
-            SpecialEffect.WHOT_WILD -> "WHOT!"
-            SpecialEffect.NONE -> ""
-        }
-
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("shape", shape.name)
@@ -85,6 +74,7 @@ enum class AiDifficulty(val label: String, val subtitle: String) {
 enum class GameMode(val label: String) {
     QUICK_PLAY("Quick Play"),
     LOCAL_MULTIPLAYER("Local Wi-Fi"),
+    ONLINE_MULTIPLAYER("Online Arena"),
     TOURNAMENT("Tournament"),
     PRACTICE("Practice"),
     CUSTOM("Custom Game")
@@ -94,6 +84,32 @@ enum class AnnouncementType(val label: String) {
     SEMI_LAST("Semi-Last Card!"),
     LAST_CARD("Last Card!"),
     CHECK_UP("Check Up!")
+}
+
+/**
+ * Synchronized animation event describing a card traveling across the table.
+ */
+data class CardPlayEvent(
+    val sequence: Long,
+    val playerId: String,
+    val card: WhotCard,
+    val isDraw: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("sequence", sequence)
+        put("playerId", playerId)
+        put("card", card.toJson())
+        put("isDraw", isDraw)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): CardPlayEvent = CardPlayEvent(
+            sequence = obj.getLong("sequence"),
+            playerId = obj.getString("playerId"),
+            card = WhotCard.fromJson(obj.getJSONObject("card")),
+            isDraw = obj.optBoolean("isDraw", false)
+        )
+    }
 }
 
 data class HouseRules(
@@ -138,9 +154,12 @@ data class PlayerState(
     val id: String,
     val name: String,
     val avatarIndex: Int = 0,
+    val photoBase64: String? = null,
+    val eloRating: Int = 1000,
     val isAi: Boolean = false,
     val difficulty: AiDifficulty = AiDifficulty.NORMAL,
     val hand: List<WhotCard> = emptyList(),
+    val hiddenCardCount: Int = -1,
     val isConnected: Boolean = true,
     val isEliminated: Boolean = false,
     val cumulativeScore: Int = 0,
@@ -149,13 +168,20 @@ data class PlayerState(
     val announcedCheckUp: Boolean = false,
     val isHost: Boolean = false
 ) {
-    val cardCount: Int get() = hand.size
+    /**
+     * Exact card count used to render miniature card backs beside opponents.
+     * Supports redacted network payloads where `hand` is empty for security.
+     */
+    val cardCount: Int get() = if (hiddenCardCount >= 0 && hand.isEmpty()) hiddenCardCount else hand.size
     val handPoints: Int get() = hand.sumOf { it.pointValue }
+    val rankTier: RankTier get() = RankingSystem.tierForElo(eloRating)
 
     fun toJson(includeHand: Boolean): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
         put("avatarIndex", avatarIndex)
+        put("photoBase64", photoBase64 ?: JSONObject.NULL)
+        put("eloRating", eloRating)
         put("isAi", isAi)
         put("difficulty", difficulty.name)
         put("isConnected", isConnected)
@@ -165,7 +191,7 @@ data class PlayerState(
         put("announcedLastCard", announcedLastCard)
         put("announcedCheckUp", announcedCheckUp)
         put("isHost", isHost)
-        put("cardCount", hand.size)
+        put("cardCount", cardCount)
         val handArray = JSONArray()
         if (includeHand) {
             hand.forEach { handArray.put(it.toJson()) }
@@ -181,15 +207,20 @@ data class PlayerState(
                     add(WhotCard.fromJson(handArr.getJSONObject(i)))
                 }
             }
+            val countFromJson = obj.optInt("cardCount", hand.size)
+            val photo = obj.optString("photoBase64").takeIf { it.isNotEmpty() && it != "null" }
             return PlayerState(
                 id = obj.getString("id"),
                 name = obj.getString("name"),
                 avatarIndex = obj.optInt("avatarIndex", 0),
+                photoBase64 = photo,
+                eloRating = obj.optInt("eloRating", 1000),
                 isAi = obj.optBoolean("isAi", false),
                 difficulty = AiDifficulty.entries.firstOrNull {
                     it.name == obj.optString("difficulty")
                 } ?: AiDifficulty.NORMAL,
                 hand = hand,
+                hiddenCardCount = if (hand.isEmpty()) countFromJson else -1,
                 isConnected = obj.optBoolean("isConnected", true),
                 isEliminated = obj.optBoolean("isEliminated", false),
                 cumulativeScore = obj.optInt("cumulativeScore", 0),
@@ -235,6 +266,7 @@ data class GameState(
     val roundNumber: Int = 1,
     val turnNumber: Int = 1,
     val lastActionBanner: GameEventBanner? = null,
+    val lastMoveEvent: CardPlayEvent? = null,
     val recentMoveLog: List<String> = emptyList(),
     val practiceHint: String? = null,
     val isTournamentElimination: Boolean = false,
@@ -276,9 +308,9 @@ data class GameState(
                 put("isAlert", banner.isAlert)
             })
         }
+        lastMoveEvent?.let { put("lastMoveEvent", it.toJson()) }
         val playersArr = JSONArray()
         players.forEach { p ->
-            // Anti-cheat: only send hand cards to their owning player (or all at ROUND_OVER).
             val reveal = phase == GamePhase.ROUND_OVER || targetPlayerId == null || p.id == targetPlayerId
             playersArr.put(p.toJson(includeHand = reveal))
         }
@@ -303,7 +335,6 @@ data class GameState(
                 }
             }
             val marketCount = obj.optInt("marketCount", 0)
-            // Placeholder cards represent exact market stack depth for client UI.
             val marketPlaceholders = List(marketCount) { idx ->
                 WhotCard("m_$idx", WhotShape.CIRCLE, 0)
             }
@@ -319,6 +350,7 @@ data class GameState(
                     isAlert = it.optBoolean("isAlert", false)
                 )
             }
+            val moveEvent = obj.optJSONObject("lastMoveEvent")?.let { CardPlayEvent.fromJson(it) }
             val logArr = obj.optJSONArray("recentMoveLog") ?: JSONArray()
             val logs = buildList {
                 for (i in 0 until logArr.length()) add(logArr.getString(i))
@@ -343,6 +375,7 @@ data class GameState(
                 roundNumber = obj.optInt("roundNumber", 1),
                 turnNumber = obj.optInt("turnNumber", 1),
                 lastActionBanner = banner,
+                lastMoveEvent = moveEvent,
                 recentMoveLog = logs,
                 eventSequence = obj.optLong("eventSequence", 0L)
             )

@@ -4,6 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.example.data.ProfilePhotoManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -235,16 +240,21 @@ fun EmeraldMenuTile(
 }
 
 /**
- * Original African-inspired vector avatar badges with 4 distinct royal characters.
+ * Original African-inspired vector avatar badges with 4 distinct royal characters,
+ * automatically displaying a custom cropped profile photo when provided.
  */
 @Composable
 fun PlayerAvatarView(
     avatarIndex: Int,
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
-    isActiveTurn: Boolean = false
+    isActiveTurn: Boolean = false,
+    photoBase64: String? = null
 ) {
     val ringColor = if (isActiveTurn) BrightGold else AntiqueGold.copy(alpha = 0.65f)
+    val customBitmap: Bitmap? = remember(photoBase64) {
+        if (!photoBase64.isNullOrBlank()) ProfilePhotoManager.decodeBase64ToBitmap(photoBase64) else null
+    }
     val bg = when (avatarIndex.coerceIn(0, 3)) {
         0 -> DeepEmerald
         1 -> Color(0xFF3E1220)
@@ -278,50 +288,59 @@ fun PlayerAvatarView(
             .background(bg)
             .border(if (isActiveTurn) 2.5.dp else 1.5.dp, ringColor, CircleShape)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            // Shoulders / Agbada
-            val robePath = Path().apply {
-                moveTo(w * 0.14f, h * 0.98f)
-                cubicTo(w * 0.16f, h * 0.62f, w * 0.84f, h * 0.62f, w * 0.86f, h * 0.98f)
-                close()
-            }
-            drawPath(robePath, color = robe)
-            // Head
-            drawCircle(color = skin, radius = w * 0.19f, center = Offset(w * 0.5f, h * 0.44f))
-            // Royal headgear (Fila / Gele / Crown)
-            val capPath = Path().apply {
-                when (avatarIndex.coerceIn(0, 3)) {
-                    0 -> {
-                        moveTo(w * 0.28f, h * 0.34f)
-                        quadraticTo(w * 0.5f, h * 0.1f, w * 0.72f, h * 0.34f)
-                        close()
-                    }
-                    1 -> {
-                        moveTo(w * 0.22f, h * 0.38f)
-                        quadraticTo(w * 0.5f, h * 0.08f, w * 0.78f, h * 0.38f)
-                        quadraticTo(w * 0.5f, h * 0.28f, w * 0.22f, h * 0.38f)
-                        close()
-                    }
-                    2 -> {
-                        moveTo(w * 0.32f, h * 0.31f)
-                        lineTo(w * 0.32f, h * 0.17f)
-                        lineTo(w * 0.68f, h * 0.17f)
-                        lineTo(w * 0.68f, h * 0.31f)
-                        close()
-                    }
-                    else -> {
-                        moveTo(w * 0.28f, h * 0.34f)
-                        lineTo(w * 0.36f, h * 0.14f)
-                        lineTo(w * 0.5f, h * 0.26f)
-                        lineTo(w * 0.64f, h * 0.14f)
-                        lineTo(w * 0.72f, h * 0.34f)
-                        close()
+        if (customBitmap != null) {
+            Image(
+                bitmap = customBitmap.asImageBitmap(),
+                contentDescription = "Player profile photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = this.size.width
+                val h = this.size.height
+                // Shoulders / Agbada
+                val robePath = Path().apply {
+                    moveTo(w * 0.14f, h * 0.98f)
+                    cubicTo(w * 0.16f, h * 0.62f, w * 0.84f, h * 0.62f, w * 0.86f, h * 0.98f)
+                    close()
+                }
+                drawPath(robePath, color = robe)
+                // Head
+                drawCircle(color = skin, radius = w * 0.19f, center = Offset(w * 0.5f, h * 0.44f))
+                // Royal headgear (Fila / Gele / Crown)
+                val capPath = Path().apply {
+                    when (avatarIndex.coerceIn(0, 3)) {
+                        0 -> {
+                            moveTo(w * 0.28f, h * 0.34f)
+                            quadraticTo(w * 0.5f, h * 0.1f, w * 0.72f, h * 0.34f)
+                            close()
+                        }
+                        1 -> {
+                            moveTo(w * 0.22f, h * 0.38f)
+                            quadraticTo(w * 0.5f, h * 0.08f, w * 0.78f, h * 0.38f)
+                            quadraticTo(w * 0.5f, h * 0.28f, w * 0.22f, h * 0.38f)
+                            close()
+                        }
+                        2 -> {
+                            moveTo(w * 0.32f, h * 0.31f)
+                            lineTo(w * 0.32f, h * 0.17f)
+                            lineTo(w * 0.68f, h * 0.17f)
+                            lineTo(w * 0.68f, h * 0.31f)
+                            close()
+                        }
+                        else -> {
+                            moveTo(w * 0.28f, h * 0.34f)
+                            lineTo(w * 0.36f, h * 0.14f)
+                            lineTo(w * 0.5f, h * 0.26f)
+                            lineTo(w * 0.64f, h * 0.14f)
+                            lineTo(w * 0.72f, h * 0.34f)
+                            close()
+                        }
                     }
                 }
+                drawPath(capPath, color = hat)
             }
-            drawPath(capPath, color = hat)
         }
     }
 }

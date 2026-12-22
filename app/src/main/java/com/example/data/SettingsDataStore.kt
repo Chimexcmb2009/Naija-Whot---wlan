@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.audio.VoiceStyle
 import com.example.game.HouseRules
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -35,6 +36,9 @@ data class AppPreferences(
     val musicEnabled: Boolean = false,
     val musicVolume: Float = 0.4f,
     val hapticsEnabled: Boolean = true,
+    val voiceEnabled: Boolean = true,
+    val voiceVolume: Float = 0.9f,
+    val voiceStyle: VoiceStyle = VoiceStyle.NIGERIAN_CLASSIC,
     val cardBackTheme: CardBackTheme = CardBackTheme.ROYAL_MAROON,
     val tableTheme: TableTheme = TableTheme.CLASSIC_EMERALD,
     val cardFaceCream: Boolean = true,
@@ -49,6 +53,9 @@ class SettingsDataStore(private val context: Context) {
         val MUSIC_ENABLED = booleanPreferencesKey("music_enabled")
         val MUSIC_VOLUME = floatPreferencesKey("music_volume")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val VOICE_ENABLED = booleanPreferencesKey("voice_enabled")
+        val VOICE_VOLUME = floatPreferencesKey("voice_volume")
+        val VOICE_STYLE = stringPreferencesKey("voice_style")
         val CARD_BACK = stringPreferencesKey("card_back")
         val TABLE_THEME = stringPreferencesKey("table_theme")
         val CARD_FACE_CREAM = booleanPreferencesKey("card_face_cream")
@@ -70,6 +77,10 @@ class SettingsDataStore(private val context: Context) {
             musicEnabled = p[Keys.MUSIC_ENABLED] ?: false,
             musicVolume = p[Keys.MUSIC_VOLUME] ?: 0.4f,
             hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
+            voiceEnabled = p[Keys.VOICE_ENABLED] ?: true,
+            voiceVolume = p[Keys.VOICE_VOLUME] ?: 0.9f,
+            voiceStyle = VoiceStyle.entries.firstOrNull { it.code == p[Keys.VOICE_STYLE] }
+                ?: VoiceStyle.NIGERIAN_CLASSIC,
             cardBackTheme = CardBackTheme.entries.firstOrNull { it.code == p[Keys.CARD_BACK] }
                 ?: CardBackTheme.ROYAL_MAROON,
             tableTheme = TableTheme.entries.firstOrNull { it.code == p[Keys.TABLE_THEME] }
@@ -93,7 +104,10 @@ class SettingsDataStore(private val context: Context) {
         sfxVolume: Float? = null,
         musicEnabled: Boolean? = null,
         musicVolume: Float? = null,
-        hapticsEnabled: Boolean? = null
+        hapticsEnabled: Boolean? = null,
+        voiceEnabled: Boolean? = null,
+        voiceVolume: Float? = null,
+        voiceStyle: VoiceStyle? = null
     ) {
         context.whotDataStore.edit { p ->
             sfxEnabled?.let { p[Keys.SFX_ENABLED] = it }
@@ -101,6 +115,9 @@ class SettingsDataStore(private val context: Context) {
             musicEnabled?.let { p[Keys.MUSIC_ENABLED] = it }
             musicVolume?.let { p[Keys.MUSIC_VOLUME] = it.coerceIn(0f, 1f) }
             hapticsEnabled?.let { p[Keys.HAPTICS_ENABLED] = it }
+            voiceEnabled?.let { p[Keys.VOICE_ENABLED] = it }
+            voiceVolume?.let { p[Keys.VOICE_VOLUME] = it.coerceIn(0f, 1f) }
+            voiceStyle?.let { p[Keys.VOICE_STYLE] = it.code }
         }
     }
 

@@ -165,4 +165,58 @@ class WhotEngineTest {
         assertTrue(after.players[1].isEliminated)
         assertFalse(after.players[0].isEliminated)
     }
+
+    @Test
+    fun fivePlayerMatch_dealsCardsCorrectlyAndLeavesMarket() {
+        val players = (1..5).map { PlayerState("p$it", "Player $it") }
+        val state = WhotEngine.startNewGame(players, GameMode.CUSTOM, HouseRules(initialHandSize = 5))
+        assertEquals(5, state.players.size)
+        state.players.forEach { assertEquals(5, it.hand.size) }
+        // 54 total - 25 dealt - 1 starter = 28 left in market
+        assertEquals(28, state.marketCount)
+    }
+
+    @Test
+    fun redactedJson_preservesHiddenCardCountForMiniatureBacks() {
+        val players = (1..4).map { PlayerState("p$it", "Player $it") }
+        val state = WhotEngine.startNewGame(players, GameMode.LOCAL_MULTIPLAYER, HouseRules(initialHandSize = 5))
+        val decoded = GameState.fromJson(state.toRedactedJsonForPlayer("p1"))
+        // Opponents' hands are hidden for anti-cheat, yet exact cardCount is preserved for miniature card backs!
+        assertEquals(5, decoded.players[0].hand.size)
+        assertTrue(decoded.players[1].hand.isEmpty())
+        assertEquals(5, decoded.players[1].cardCount)
+        assertEquals(5, decoded.players[2].cardCount)
+        assertEquals(5, decoded.players[3].cardCount)
+    }
+
+    @Test
+    fun playCard_emitsSynchronizedCardPlayEvent() {
+        val p1 = PlayerState("p1", "Ada", hand = listOf(WhotCard("c7", WhotShape.CIRCLE, 7), WhotCard("c10", WhotShape.CIRCLE, 10)))
+        val p2 = PlayerState("p2", "Emeka", hand = listOf(WhotCard("t7", WhotShape.TRIANGLE, 7)))
+        val state = GameState(
+            gameId = "g_anim",
+            players = listOf(p1, p2),
+            discardPile = listOf(WhotCard("c4", WhotShape.CIRCLE, 4)),
+            activeShape = WhotShape.CIRCLE
+        )
+        val res = WhotEngine.playCard(state, "p1", "c7") as MoveResult.Success
+        val ev = res.state.lastMoveEvent
+        assertTrue(ev != null)
+        assertEquals("p1", ev!!.playerId)
+        assertEquals("c7", ev.card.id)
+        assertFalse(ev.isDraw)
+    }
+
+    @Test
+    fun rankingSystem_maps10TiersAndZeroesInvalidMatches() {
+        assertEquals(10, com.example.game.RankTier.entries.size)
+        assertEquals(com.example.game.RankTier.ROOKIE, com.example.game.RankingSystem.tierForElo(500))
+        assertEquals(com.example.game.RankTier.GOLD, com.example.game.RankingSystem.tierForElo(1350))
+        assertEquals(com.example.game.RankTier.NAIJA_LEGEND, com.example.game.RankingSystem.tierForElo(2300))
+
+        val winDelta = com.example.game.RankingSystem.calculateEloDelta(1200, 1200, won = true, isValidCompetitiveMatch = true)
+        assertTrue(winDelta > 0)
+        val invalidDelta = com.example.game.RankingSystem.calculateEloDelta(1200, 1200, won = true, isValidCompetitiveMatch = false)
+        assertEquals(0, invalidDelta)
+    }
 }

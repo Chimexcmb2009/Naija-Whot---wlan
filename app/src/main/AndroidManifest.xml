@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Haptic feedback for card plays and special attacks -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Optional Camera permission for capturing profile photos (requested at runtime only) -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <application
         android:name=".WhotApplication"

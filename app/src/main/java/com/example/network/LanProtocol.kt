@@ -1,6 +1,9 @@
 package com.example.network
 
+import com.example.game.AiDifficulty
 import com.example.game.HouseRules
+import com.example.game.RankTier
+import com.example.game.RankingSystem
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -8,9 +11,8 @@ object LanConstants {
     const val TCP_PORT = 45455
     const val UDP_DISCOVERY_PORT = 45456
     const val NSD_SERVICE_TYPE = "_naijawhot._tcp."
-    const val DISCOVERY_MAGIC = "NAIJA_WHOT_UNLEASHED_V1"
-    const val MAX_MESSAGE_BYTES = 65536
-    const val SOCKET_TIMEOUT_MS = 15000
+    const val DISCOVERY_MAGIC = "NAIJA_WHOT_UNLEASHED_V2"
+    const val MAX_MESSAGE_BYTES = 131072 // Allows lightweight compressed profile photos
     const val BEACON_INTERVAL_MS = 1200L
     const val ROOM_STALE_MS = 5000L
 }
@@ -24,6 +26,7 @@ data class DiscoveredRoom(
     val playerCount: Int,
     val maxPlayers: Int,
     val modeLabel: String,
+    val requiresPassword: Boolean = false,
     val lastSeenMs: Long = System.currentTimeMillis()
 )
 
@@ -31,14 +34,20 @@ data class LobbyPlayer(
     val id: String,
     val name: String,
     val avatarIndex: Int,
+    val photoBase64: String? = null,
+    val eloRating: Int = 1000,
     val isHost: Boolean,
     val isConnected: Boolean = true,
     val isAi: Boolean = false
 ) {
+    val rankTier: RankTier get() = RankingSystem.tierForElo(eloRating)
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
         put("avatarIndex", avatarIndex)
+        put("photoBase64", photoBase64 ?: JSONObject.NULL)
+        put("eloRating", eloRating)
         put("isHost", isHost)
         put("isConnected", isConnected)
         put("isAi", isAi)
@@ -49,11 +58,30 @@ data class LobbyPlayer(
             id = obj.getString("id"),
             name = obj.getString("name"),
             avatarIndex = obj.optInt("avatarIndex", 0),
+            photoBase64 = obj.optString("photoBase64").takeIf { it.isNotEmpty() && it != "null" },
+            eloRating = obj.optInt("eloRating", 1000),
             isHost = obj.optBoolean("isHost", false),
             isConnected = obj.optBoolean("isConnected", true),
             isAi = obj.optBoolean("isAi", false)
         )
     }
+}
+
+data class LobbyNotification(
+    val id: Long,
+    val message: String,
+    val voiceType: LobbyVoiceType = LobbyVoiceType.NONE,
+    val subjectName: String = "",
+    val remainingSlots: Int = 0
+)
+
+enum class LobbyVoiceType {
+    NONE,
+    PLAYER_JOINED,
+    PLAYER_LEFT,
+    WAITING,
+    ROOM_FULL,
+    GAME_STARTING
 }
 
 sealed interface LanConnectionState {
@@ -63,10 +91,16 @@ sealed interface LanConnectionState {
         val roomName: String,
         val hostIp: String,
         val maxPlayers: Int,
+        val isPublic: Boolean,
+        val requiresPassword: Boolean,
+        val aiDifficulty: AiDifficulty,
         val players: List<LobbyPlayer>,
         val houseRules: HouseRules,
         val isMatchActive: Boolean = false
-    ) : LanConnectionState
+    ) : LanConnectionState {
+        val remainingSlots: Int get() = (maxPlayers - players.size).coerceAtLeast(0)
+        val isFull: Boolean get() = players.size >= maxPlayers
+    }
 
     data class Discovering(val rooms: List<DiscoveredRoom>) : LanConnectionState
     data class Connecting(val hostIp: String) : LanConnectionState
@@ -74,10 +108,13 @@ sealed interface LanConnectionState {
         val roomName: String,
         val hostIp: String,
         val localPlayerId: String,
+        val maxPlayers: Int,
         val players: List<LobbyPlayer>,
         val houseRules: HouseRules,
         val isMatchActive: Boolean = false
-    ) : LanConnectionState
+    ) : LanConnectionState {
+        val remainingSlots: Int get() = (maxPlayers - players.size).coerceAtLeast(0)
+    }
 
     data class Error(val message: String) : LanConnectionState
 }
@@ -103,7 +140,8 @@ object LanProtocol {
         port: Int,
         playerCount: Int,
         maxPlayers: Int,
-        modeLabel: String
+        modeLabel: String,
+        requiresPassword: Boolean
     ): String = JSONObject().apply {
         put("magic", LanConstants.DISCOVERY_MAGIC)
         put("roomId", roomId)
@@ -113,37 +151,41 @@ object LanProtocol {
         put("playerCount", playerCount)
         put("maxPlayers", maxPlayers)
         put("modeLabel", modeLabel)
+        put("requiresPassword", requiresPassword)
     }.toString()
 
-    fun decodeDiscoveryBeacon(raw: String, senderIp: String): DiscoveredRoom? {
-        return try {
-            val obj = JSONObject(raw)
-            if (obj.optString("magic") != LanConstants.DISCOVERY_MAGIC) return null
-            DiscoveredRoom(
-                roomId = obj.getString("roomId"),
-                roomName = obj.optString("roomName", "Whot Table"),
-                hostName = obj.optString("hostName", "Host"),
-                hostIp = senderIp,
-                port = obj.optInt("port", LanConstants.TCP_PORT),
-                playerCount = obj.optInt("playerCount", 1),
-                maxPlayers = obj.optInt("maxPlayers", 4),
-                modeLabel = obj.optString("modeLabel", "Local Match")
-            )
-        } catch (_: Exception) {
-            null
-        }
+    fun decodeDiscoveryBeacon(raw: String, senderIp: String): DiscoveredRoom? = try {
+        val obj = JSONObject(raw)
+        if (obj.optString("magic") != LanConstants.DISCOVERY_MAGIC) return null
+        DiscoveredRoom(
+            roomId = obj.getString("roomId"),
+            roomName = obj.optString("roomName", "Whot Table"),
+            hostName = obj.optString("hostName", "Host"),
+            hostIp = senderIp,
+            port = obj.optInt("port", LanConstants.TCP_PORT),
+            playerCount = obj.optInt("playerCount", 1),
+            maxPlayers = obj.optInt("maxPlayers", 4),
+            modeLabel = obj.optString("modeLabel", "Local Match"),
+            requiresPassword = obj.optBoolean("requiresPassword", false)
+        )
+    } catch (_: Exception) {
+        null
     }
 
     fun encodeLobbyUpdate(
         roomName: String,
+        maxPlayers: Int,
         players: List<LobbyPlayer>,
         houseRules: HouseRules,
-        isMatchActive: Boolean
+        isMatchActive: Boolean,
+        eventMessage: String? = null
     ): String = JSONObject().apply {
         put("type", TYPE_LOBBY_UPDATE)
         put("roomName", roomName)
+        put("maxPlayers", maxPlayers)
         put("isMatchActive", isMatchActive)
         put("houseRules", houseRules.toJson())
+        if (eventMessage != null) put("eventMessage", eventMessage)
         val arr = JSONArray()
         players.forEach { arr.put(it.toJson()) }
         put("players", arr)

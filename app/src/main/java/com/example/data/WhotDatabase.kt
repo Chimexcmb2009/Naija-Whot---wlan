@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.example.game.RankTier
+import com.example.game.RankingSystem
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "player_profile")
@@ -17,6 +19,9 @@ data class PlayerProfileEntity(
     @PrimaryKey val id: Int = 1,
     val nickname: String = "Naija Champ",
     val avatarIndex: Int = 0,
+    val customPhotoBase64: String? = null,
+    val regionCode: String = "NG",
+    val eloRating: Int = 1000,
     val totalGames: Int = 0,
     val wins: Int = 0,
     val losses: Int = 0,
@@ -31,6 +36,7 @@ data class PlayerProfileEntity(
     val level: Int get() = (xp / 250) + 1
     val xpInLevel: Int get() = xp % 250
     val winRatePercent: Int get() = if (totalGames == 0) 0 else ((wins * 100f) / totalGames).toInt()
+    val rankTier: RankTier get() = RankingSystem.tierForElo(eloRating)
 }
 
 @Entity(tableName = "match_history")
@@ -42,6 +48,7 @@ data class MatchHistoryEntity(
     val remainingCards: Int,
     val xpEarned: Int,
     val coinsEarned: Int,
+    val eloDelta: Int = 0,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -84,7 +91,7 @@ interface ProfileDao {
 
 @Database(
     entities = [PlayerProfileEntity::class, MatchHistoryEntity::class, AchievementEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class WhotDatabase : RoomDatabase() {
@@ -100,7 +107,7 @@ abstract class WhotDatabase : RoomDatabase() {
                     context.applicationContext,
                     WhotDatabase::class.java,
                     "naija_whot_unleashed.db"
-                ).build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
             }
     }
 }
@@ -117,14 +124,20 @@ class WhotRepository(private val dao: ProfileDao) {
         dao.insertAchievements(defaultAchievements())
     }
 
-    suspend fun updateNicknameAndAvatar(nickname: String, avatarIndex: Int) {
+    suspend fun updateProfile(nickname: String, avatarIndex: Int, regionCode: String? = null) {
         val current = dao.getProfileOnce() ?: PlayerProfileEntity()
         dao.upsertProfile(
             current.copy(
                 nickname = nickname.trim().take(18).ifEmpty { "Naija Champ" },
-                avatarIndex = avatarIndex.coerceIn(0, 3)
+                avatarIndex = avatarIndex.coerceIn(0, 3),
+                regionCode = regionCode ?: current.regionCode
             )
         )
+    }
+
+    suspend fun updateProfilePhoto(photoBase64: String?) {
+        val current = dao.getProfileOnce() ?: PlayerProfileEntity()
+        dao.upsertProfile(current.copy(customPhotoBase64 = photoBase64))
     }
 
     suspend fun recordMatchResult(
@@ -132,6 +145,7 @@ class WhotRepository(private val dao: ProfileDao) {
         opponentSummary: String,
         won: Boolean,
         remainingCards: Int,
+        eloDelta: Int = 0,
         isTournamentChampion: Boolean = false
     ) {
         val current = dao.getProfileOnce() ?: PlayerProfileEntity()
@@ -145,6 +159,7 @@ class WhotRepository(private val dao: ProfileDao) {
             currentStreak = newStreak,
             bestStreak = maxOf(current.bestStreak, newStreak),
             tournamentsWon = current.tournamentsWon + if (isTournamentChampion) 1 else 0,
+            eloRating = (current.eloRating + eloDelta).coerceIn(100, 4000),
             xp = current.xp + xpGain,
             coins = current.coins + coinGain
         )
@@ -156,7 +171,8 @@ class WhotRepository(private val dao: ProfileDao) {
                 won = won,
                 remainingCards = remainingCards,
                 xpEarned = xpGain,
-                coinsEarned = coinGain
+                coinsEarned = coinGain,
+                eloDelta = eloDelta
             )
         )
         if (updated.wins >= 1) dao.unlockAchievement("FIRST_WIN")
@@ -164,6 +180,7 @@ class WhotRepository(private val dao: ProfileDao) {
         if (updated.totalGames >= 10) dao.unlockAchievement("VETERAN_10")
         if (isTournamentChampion) dao.unlockAchievement("TOURNEY_KING")
         if (mode.contains("Local", ignoreCase = true) && won) dao.unlockAchievement("HOTSPOT_HOST")
+        if (updated.eloRating >= 1350) dao.unlockAchievement("GOLD_RANK")
     }
 
     suspend fun unlockCardBack(code: String, cost: Int): Boolean {
@@ -173,10 +190,7 @@ class WhotRepository(private val dao: ProfileDao) {
         if (current.coins < cost) return false
         owned.add(code)
         dao.upsertProfile(
-            current.copy(
-                coins = current.coins - cost,
-                unlockedCardBacks = owned.joinToString(",")
-            )
+            current.copy(coins = current.coins - cost, unlockedCardBacks = owned.joinToString(","))
         )
         return true
     }
@@ -188,10 +202,7 @@ class WhotRepository(private val dao: ProfileDao) {
         if (current.coins < cost) return false
         owned.add(code)
         dao.upsertProfile(
-            current.copy(
-                coins = current.coins - cost,
-                unlockedTables = owned.joinToString(",")
-            )
+            current.copy(coins = current.coins - cost, unlockedTables = owned.joinToString(","))
         )
         return true
     }
@@ -201,6 +212,7 @@ class WhotRepository(private val dao: ProfileDao) {
         AchievementEntity("STREAK_3", "Unstoppable!", "Win 3 games in a row.", 200),
         AchievementEntity("VETERAN_10", "Table Regular", "Complete 10 total matches.", 250),
         AchievementEntity("TOURNEY_KING", "Lagos Champion", "Win a 4-player Tournament.", 500),
-        AchievementEntity("HOTSPOT_HOST", "Area Boss", "Win a Local Wi-Fi Hotspot match.", 300)
+        AchievementEntity("HOTSPOT_HOST", "Area Boss", "Win a Local Wi-Fi Hotspot match.", 300),
+        AchievementEntity("GOLD_RANK", "Golden Card", "Reach Gold competitive rank (1350 Elo).", 400)
     )
 }

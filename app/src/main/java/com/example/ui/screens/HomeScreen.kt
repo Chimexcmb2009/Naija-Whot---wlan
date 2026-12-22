@@ -64,9 +64,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.PlayerProfileEntity
 import com.example.game.WhotShape
+import com.example.network.NetworkStatus
 import com.example.ui.components.EmeraldMenuTile
 import com.example.ui.components.GoldLuxuryButton
+import com.example.ui.components.NetworkQualityPill
 import com.example.ui.components.PlayerAvatarView
+import com.example.ui.components.RankBadgeView
 import com.example.ui.components.WhotSuitCanvas
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
@@ -81,6 +84,7 @@ import com.example.ui.theme.WarmCream
 @Composable
 fun HomeScreen(
     profile: PlayerProfileEntity,
+    networkStatus: NetworkStatus,
     onPlayNow: () -> Unit,
     onLocalMultiplayer: () -> Unit,
     onOnlineMultiplayer: () -> Unit,
@@ -115,7 +119,7 @@ fun HomeScreen(
                         listOf(
                             ObsidianEmerald.copy(alpha = 0.55f),
                             ObsidianEmerald.copy(alpha = 0.25f),
-                            ObsidianEmerald.copy(alpha = 0.85f)
+                            ObsidianEmerald.copy(alpha = 0.88f)
                         )
                     )
                 )
@@ -133,7 +137,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 620.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Top Player Bar
+                // Top Player Bar + Network Quality Indicator
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -146,47 +150,52 @@ fun HomeScreen(
                             .clickable(onClick = onProfile),
                         shape = RoundedCornerShape(28.dp),
                         border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.55f)),
-                        color = DeepEmerald.copy(alpha = 0.88f)
+                        color = DeepEmerald.copy(alpha = 0.90f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PlayerAvatarView(avatarIndex = profile.avatarIndex, size = 38.dp)
-                            Spacer(Modifier.width(10.dp))
+                            PlayerAvatarView(
+                                avatarIndex = profile.avatarIndex,
+                                photoBase64 = profile.customPhotoBase64,
+                                size = 38.dp
+                            )
+                            Spacer(Modifier.width(9.dp))
                             Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = profile.nickname,
+                                        color = WarmCream,
+                                        fontFamily = OutfitFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    RankBadgeView(tier = profile.rankTier, badgeSize = 15.dp)
+                                }
                                 Text(
-                                    text = profile.nickname,
-                                    color = WarmCream,
-                                    fontFamily = OutfitFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "LVL ${profile.level} • ${profile.coins} Coins",
+                                    text = "${profile.rankTier.title} • ${profile.eloRating} Elo",
                                     color = BrightGold,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(
-                            onClick = onCustomize,
-                            modifier = Modifier
-                                .testTag("home_customize_icon")
-                                .background(DeepEmerald.copy(alpha = 0.8f), CircleShape)
-                                .border(1.dp, AntiqueGold.copy(alpha = 0.4f), CircleShape)
-                        ) {
-                            Icon(Icons.Default.Palette, contentDescription = "Customize", tint = BrightGold)
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NetworkQualityPill(status = networkStatus)
                         IconButton(
                             onClick = onSettings,
                             modifier = Modifier
                                 .testTag("home_settings_icon")
-                                .background(DeepEmerald.copy(alpha = 0.8f), CircleShape)
+                                .background(DeepEmerald.copy(alpha = 0.82f), CircleShape)
                                 .border(1.dp, AntiqueGold.copy(alpha = 0.4f), CircleShape)
                         ) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings", tint = BrightGold)
@@ -194,31 +203,29 @@ fun HomeScreen(
                     }
                 }
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(18.dp))
 
                 // Original Emblem & Title Crest
                 Box(
                     modifier = Modifier
                         .scale(glowScale)
-                        .size(86.dp)
+                        .size(80.dp)
                         .shadow(16.dp, CircleShape, ambientColor = AntiqueGold, spotColor = AntiqueGold)
                         .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(listOf(RoyalMaroon, DeepEmerald))
-                        )
+                        .background(Brush.radialGradient(listOf(RoyalMaroon, DeepEmerald)))
                         .border(2.5.dp, BrightGold, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    WhotSuitCanvas(shape = WhotShape.WHOT, modifier = Modifier.size(68.dp))
+                    WhotSuitCanvas(shape = WhotShape.WHOT, modifier = Modifier.size(62.dp))
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Text(
                     text = "NAIJA WHOT",
                     fontFamily = CinzelFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 34.sp,
+                    fontSize = 32.sp,
                     letterSpacing = 3.sp,
                     color = BrightGold,
                     textAlign = TextAlign.Center
@@ -227,7 +234,7 @@ fun HomeScreen(
                     text = "— UNLEASHED —",
                     fontFamily = OutfitFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     letterSpacing = 6.sp,
                     color = WarmCream,
                     textAlign = TextAlign.Center
@@ -236,37 +243,51 @@ fun HomeScreen(
                 Text(
                     text = "THE CLASSIC GAME. THE ULTIMATE EXPERIENCE.",
                     fontSize = 10.sp,
-                    letterSpacing = 1.6.sp,
+                    letterSpacing = 1.4.sp,
                     color = AntiqueGold.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(20.dp))
 
                 // Primary Hero CTA
                 GoldLuxuryButton(
                     text = "PLAY NOW",
-                    subtitle = "Quick Match vs Smart AI",
+                    subtitle = "Quick Match vs Smart AI (Up to 5 Players)",
                     icon = Icons.Default.PlayArrow,
-                    height = 62.dp,
+                    height = 60.dp,
                     testTag = "btn_play_now",
                     onClick = onPlayNow
                 )
 
-                Spacer(Modifier.height(14.dp))
-
-                // Featured Mode Banner: Local Wi-Fi Hotspot
-                EmeraldMenuTile(
-                    title = "LOCAL MULTIPLAYER",
-                    subtitle = "Play 2–4 friends via Wi-Fi Hotspot • No Internet Needed",
-                    icon = Icons.Default.Wifi,
-                    accentColor = SuccessJade,
-                    testTag = "btn_local_multiplayer",
-                    onClick = onLocalMultiplayer,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
                 Spacer(Modifier.height(12.dp))
+
+                // Both Coexisting Multiplayer Options Featured Clearly
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    EmeraldMenuTile(
+                        title = "LOCAL MULTIPLAYER",
+                        subtitle = "Wi-Fi Hotspot • 2–5",
+                        icon = Icons.Default.Wifi,
+                        accentColor = SuccessJade,
+                        testTag = "btn_local_multiplayer",
+                        onClick = onLocalMultiplayer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    EmeraldMenuTile(
+                        title = "ONLINE MULTIPLAYER",
+                        subtitle = if (networkStatus.isOnline) "Ranked & Private" else "Internet Needed",
+                        icon = Icons.Default.Public,
+                        accentColor = Color(0xFF90CAF9),
+                        testTag = "btn_online_multiplayer",
+                        onClick = onOnlineMultiplayer,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
 
                 // 2-Column Mode Grid
                 Row(
@@ -301,37 +322,11 @@ fun HomeScreen(
                 ) {
                     EmeraldMenuTile(
                         title = "CUSTOM GAME",
-                        subtitle = "House Rules",
+                        subtitle = "2–5 Players & Rules",
                         icon = Icons.Default.Tune,
                         accentColor = AntiqueGold,
                         testTag = "btn_custom_game",
                         onClick = onCustomGame,
-                        modifier = Modifier.weight(1f)
-                    )
-                    EmeraldMenuTile(
-                        title = "ONLINE",
-                        subtitle = "Cloud Arena",
-                        icon = Icons.Default.Public,
-                        accentColor = Color(0xFFB39DDB),
-                        testTag = "btn_online_multiplayer",
-                        onClick = onOnlineMultiplayer,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    EmeraldMenuTile(
-                        title = "HOW TO PLAY",
-                        subtitle = "Rules & Cards",
-                        icon = Icons.AutoMirrored.Filled.MenuBook,
-                        accentColor = WarmCream,
-                        testTag = "btn_how_to_play",
-                        onClick = onHowToPlay,
                         modifier = Modifier.weight(1f)
                     )
                     EmeraldMenuTile(
@@ -352,8 +347,8 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     EmeraldMenuTile(
-                        title = "PROFILE",
-                        subtitle = "Stats & Trophies",
+                        title = "PROFILE & RANK",
+                        subtitle = "${profile.coins} Coins • Stats",
                         icon = Icons.Default.Person,
                         accentColor = BrightGold,
                         testTag = "btn_profile",
@@ -361,17 +356,17 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     )
                     EmeraldMenuTile(
-                        title = "SETTINGS",
-                        subtitle = "Audio & Rules",
-                        icon = Icons.Default.Settings,
-                        accentColor = AntiqueGold,
-                        testTag = "btn_settings",
-                        onClick = onSettings,
+                        title = "HOW TO PLAY",
+                        subtitle = "Rules & Cards",
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                        accentColor = WarmCream,
+                        testTag = "btn_how_to_play",
+                        onClick = onHowToPlay,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
