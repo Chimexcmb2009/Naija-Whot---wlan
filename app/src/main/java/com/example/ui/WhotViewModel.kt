@@ -10,6 +10,9 @@ import com.example.audio.VoiceStyle
 import com.example.data.AchievementEntity
 import com.example.data.AppPreferences
 import com.example.data.CardBackTheme
+import com.example.data.CloudinaryConfig
+import com.example.data.CloudinaryPhotoService
+import com.example.data.CloudinaryUploadResult
 import com.example.data.MatchHistoryEntity
 import com.example.data.PlayerProfileEntity
 import com.example.data.ProfilePhotoManager
@@ -49,6 +52,16 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+enum class PhotoSyncStatus(val label: String) {
+    NONE(""),
+    UPLOADING("Uploading photo to Cloudinary..."),
+    SYNCED_ONLINE("Synced online • Cached offline"),
+    PENDING_OFFLINE("Saved locally • Will upload when online"),
+    AWAITING_CONFIG("Saved locally • Configure Cloudinary for online sync"),
+    UPLOAD_FAILED("Saved locally • Upload failed (tap to retry)")
+}
 
 class WhotViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -128,12 +141,16 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
     private val _leaderboardRegion = MutableStateFlow("GLOBAL")
     val leaderboardRegion: StateFlow<String> = _leaderboardRegion.asStateFlow()
 
+    private val _photoSyncStatus = MutableStateFlow(PhotoSyncStatus.NONE)
+    val photoSyncStatus: StateFlow<PhotoSyncStatus> = _photoSyncStatus.asStateFlow()
+
     private var aiTurnJob: Job? = null
     private var onlineAiJob: Job? = null
     private var onlineRoomsJob: Job? = null
     private var onlineLeaderboardJob: Job? = null
     private var activeRoomJob: Job? = null
     private var myHandJob: Job? = null
+    private var photoUploadJob: Job? = null
     private var lastRecordedGameId: String? = null
     private var lastPlayedBannerId: Long = -1L
     private var lastTurnVoiceKey: String = ""
@@ -187,6 +204,33 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 _feedbackMessage.tryEmit(err)
             }
         }
+        // Derive initial photo sync status and retry pending uploads automatically when online
+        viewModelScope.launch {
+            profile.collect { p ->
+                val cfg = CloudinaryConfig.fromContext(app)
+                if (_photoSyncStatus.value != PhotoSyncStatus.UPLOADING) {
+                    _photoSyncStatus.value = when {
+                        p.customPhotoBase64.isNullOrBlank() && p.customPhotoUrl.isNullOrBlank() -> PhotoSyncStatus.NONE
+                        !p.customPhotoUrl.isNullOrBlank() && !p.photoSyncPending -> PhotoSyncStatus.SYNCED_ONLINE
+                        !cfg.isConfigured -> PhotoSyncStatus.AWAITING_CONFIG
+                        !networkStatus.value.isOnline -> PhotoSyncStatus.PENDING_OFFLINE
+                        else -> PhotoSyncStatus.PENDING_OFFLINE
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            var wasOnline = networkStatus.value.isOnline
+            networkStatus.collect { status ->
+                if (status.isOnline && !wasOnline) {
+                    val p = profile.value
+                    if (p.photoSyncPending && !p.customPhotoBase64.isNullOrBlank()) {
+                        retryPendingPhotoUpload()
+                    }
+                }
+                wasOnline = status.isOnline
+            }
+        }
         // Start online listeners only when already signed in & online
         if (_firebaseUser.value != null && networkStatus.value.isOnline) {
             attachOnlineDirectoryListeners()
@@ -218,6 +262,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             name = p.nickname.ifEmpty { "You" },
             avatarIndex = p.avatarIndex,
             photoBase64 = p.customPhotoBase64,
+            photoUrl = p.customPhotoUrl,
             eloRating = p.eloRating,
             isAi = false,
             isHost = true
@@ -675,20 +720,22 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncOnlineProfile() {
+    fun syncOnlineProfile(clearPhotoFields: Boolean = false) {
         val p = profile.value
         if (_firebaseUser.value == null || !networkStatus.value.isOnline) return
         viewModelScope.launch {
             onlineRepository.upsertProfile(
                 nickname = p.nickname,
                 avatarIndex = p.avatarIndex,
-                photoBase64 = p.customPhotoBase64,
+                photoBase64 = if (clearPhotoFields) null else p.customPhotoBase64,
+                photoUrl = if (clearPhotoFields) null else p.customPhotoUrl,
                 regionCode = p.regionCode,
                 eloRating = p.eloRating,
                 wins = p.wins,
                 losses = p.losses,
                 tournamentsWon = p.tournamentsWon,
-                level = p.level
+                level = p.level,
+                clearPhotoFields = clearPhotoFields
             )
         }
     }
@@ -709,6 +756,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 nickname = p.nickname,
                 avatarIndex = p.avatarIndex,
                 photoBase64 = p.customPhotoBase64,
+                photoUrl = p.customPhotoUrl,
                 eloRating = p.eloRating,
                 maxPlayers = maxPlayers,
                 isPublic = isPublic,
@@ -731,6 +779,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 nickname = p.nickname,
                 avatarIndex = p.avatarIndex,
                 photoBase64 = p.customPhotoBase64,
+                photoUrl = p.customPhotoUrl,
                 eloRating = p.eloRating,
                 isRanked = isRanked
             )
@@ -753,6 +802,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 nickname = p.nickname,
                 avatarIndex = p.avatarIndex,
                 photoBase64 = p.customPhotoBase64,
+                photoUrl = p.customPhotoUrl,
                 eloRating = p.eloRating
             )
             _onlineBusy.value = false
@@ -772,6 +822,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 nickname = p.nickname,
                 avatarIndex = p.avatarIndex,
                 photoBase64 = p.customPhotoBase64,
+                photoUrl = p.customPhotoUrl,
                 eloRating = p.eloRating
             )
             _onlineBusy.value = false
@@ -887,22 +938,77 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (base64 != null) {
                 repository.updateProfilePhoto(base64)
-                if (_firebaseUser.value != null && networkStatus.value.isOnline) {
-                    syncOnlineProfile()
-                }
-                _feedbackMessage.tryEmit("Profile photo updated!")
+                _feedbackMessage.tryEmit("Profile photo saved locally!")
+                retryPendingPhotoUpload()
             } else {
                 _feedbackMessage.tryEmit("Could not save profile photo.")
             }
         }
     }
 
+    fun retryPendingPhotoUpload() {
+        photoUploadJob?.cancel()
+        photoUploadJob = viewModelScope.launch {
+            val cfg = CloudinaryConfig.fromContext(app)
+            val bytes = ProfilePhotoManager.loadLocalProfilePhotoBytes(app) ?: return@launch
+            if (!cfg.isConfigured) {
+                _photoSyncStatus.value = PhotoSyncStatus.AWAITING_CONFIG
+                if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+                    syncOnlineProfile()
+                }
+                return@launch
+            }
+            if (!networkStatus.value.isOnline) {
+                _photoSyncStatus.value = PhotoSyncStatus.PENDING_OFFLINE
+                return@launch
+            }
+            _photoSyncStatus.value = PhotoSyncStatus.UPLOADING
+            val idToken = try {
+                _firebaseUser.value?.getIdToken(false)?.await()?.token
+            } catch (_: Exception) {
+                null
+            }
+            val playerKey = _firebaseUser.value?.uid ?: profile.value.nickname
+            when (
+                val res = CloudinaryPhotoService.uploadProfilePhoto(
+                    jpegBytes = bytes,
+                    playerKey = playerKey,
+                    config = cfg,
+                    isOnline = networkStatus.value.isOnline,
+                    firebaseIdToken = idToken
+                )
+            ) {
+                is CloudinaryUploadResult.Success -> {
+                    ProfilePhotoManager.cacheRemotePhotoBytes(app, res.secureUrl, bytes)
+                    repository.markProfilePhotoUploaded(res.secureUrl)
+                    _photoSyncStatus.value = PhotoSyncStatus.SYNCED_ONLINE
+                    if (_firebaseUser.value != null && networkStatus.value.isOnline) {
+                        syncOnlineProfile()
+                    }
+                    _feedbackMessage.tryEmit("Photo uploaded to Cloudinary!")
+                }
+                CloudinaryUploadResult.NotConfigured -> {
+                    _photoSyncStatus.value = PhotoSyncStatus.AWAITING_CONFIG
+                }
+                CloudinaryUploadResult.Offline -> {
+                    _photoSyncStatus.value = PhotoSyncStatus.PENDING_OFFLINE
+                }
+                is CloudinaryUploadResult.Error -> {
+                    _photoSyncStatus.value = PhotoSyncStatus.UPLOAD_FAILED
+                    _feedbackMessage.tryEmit(res.message)
+                }
+            }
+        }
+    }
+
     fun removeCustomPhoto() {
+        photoUploadJob?.cancel()
         viewModelScope.launch {
             ProfilePhotoManager.deleteLocalProfilePhoto(app)
-            repository.updateProfilePhoto(null)
+            repository.clearProfilePhoto()
+            _photoSyncStatus.value = PhotoSyncStatus.NONE
             if (_firebaseUser.value != null && networkStatus.value.isOnline) {
-                syncOnlineProfile()
+                syncOnlineProfile(clearPhotoFields = true)
             }
             _feedbackMessage.tryEmit("Profile photo removed.")
         }

@@ -68,6 +68,7 @@ import com.example.data.MatchHistoryEntity
 import com.example.data.PlayerProfileEntity
 import com.example.data.ProfilePhotoManager
 import com.example.game.RankTier
+import com.example.ui.PhotoSyncStatus
 import com.example.ui.components.GoldLuxuryButton
 import com.example.ui.components.PhotoCropDialog
 import com.example.ui.components.PlayerAvatarView
@@ -88,6 +89,8 @@ fun ProfileScreen(
     profile: PlayerProfileEntity,
     achievements: List<AchievementEntity>,
     recentMatches: List<MatchHistoryEntity>,
+    photoSyncStatus: PhotoSyncStatus = PhotoSyncStatus.NONE,
+    onRetryPhotoSync: () -> Unit = {},
     onSaveProfile: (nickname: String, avatarIndex: Int, regionCode: String?) -> Unit,
     onSavePhoto: (Bitmap) -> Unit,
     onRemovePhoto: () -> Unit,
@@ -194,6 +197,7 @@ fun ProfileScreen(
                         PlayerAvatarView(
                             avatarIndex = selectedAvatar,
                             photoBase64 = profile.customPhotoBase64,
+                            photoUrl = profile.customPhotoUrl,
                             size = 68.dp,
                             isActiveTurn = true
                         )
@@ -246,10 +250,40 @@ fun ProfileScreen(
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text("Profile Photo", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(
-                            "Shared automatically with friends over Local Wi-Fi and Online Arena.",
+                            "Saved offline on this device. Syncs over Local Wi-Fi and via Cloudinary when online.",
                             color = WarmCream.copy(alpha = 0.68f),
                             fontSize = 11.sp
                         )
+                        if (photoSyncStatus != PhotoSyncStatus.NONE) {
+                            Spacer(Modifier.height(6.dp))
+                            val statusColor = when (photoSyncStatus) {
+                                PhotoSyncStatus.SYNCED_ONLINE -> SuccessJade
+                                PhotoSyncStatus.UPLOAD_FAILED -> AlertRed
+                                PhotoSyncStatus.UPLOADING -> BrightGold
+                                else -> AntiqueGold
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ObsidianEmerald.copy(alpha = 0.6f),
+                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("photo_sync_status_chip")
+                                    .then(
+                                        if (photoSyncStatus == PhotoSyncStatus.UPLOAD_FAILED ||
+                                            photoSyncStatus == PhotoSyncStatus.PENDING_OFFLINE
+                                        ) Modifier.clickable(onClick = onRetryPhotoSync) else Modifier
+                                    )
+                            ) {
+                                Text(
+                                    text = photoSyncStatus.label,
+                                    color = statusColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -278,7 +312,7 @@ fun ProfileScreen(
                                 Text("Camera", color = SuccessJade, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        if (!profile.customPhotoBase64.isNullOrBlank()) {
+                        if (!profile.customPhotoBase64.isNullOrBlank() || !profile.customPhotoUrl.isNullOrBlank()) {
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = onRemovePhoto,

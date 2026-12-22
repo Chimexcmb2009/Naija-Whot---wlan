@@ -159,6 +159,7 @@ fun HomeScreen(
                             PlayerAvatarView(
                                 avatarIndex = profile.avatarIndex,
                                 photoBase64 = profile.customPhotoBase64,
+                                photoUrl = profile.customPhotoUrl,
                                 size = 38.dp
                             )
                             Spacer(Modifier.width(9.dp))

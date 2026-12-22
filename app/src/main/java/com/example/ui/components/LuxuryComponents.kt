@@ -8,7 +8,11 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import com.example.data.CloudinaryPhotoService
 import com.example.data.ProfilePhotoManager
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -249,12 +253,28 @@ fun PlayerAvatarView(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
     isActiveTurn: Boolean = false,
-    photoBase64: String? = null
+    photoBase64: String? = null,
+    photoUrl: String? = null
 ) {
+    val context = LocalContext.current
     val ringColor = if (isActiveTurn) BrightGold else AntiqueGold.copy(alpha = 0.65f)
-    val customBitmap: Bitmap? = remember(photoBase64) {
+    val base64Bitmap: Bitmap? = remember(photoBase64) {
         if (!photoBase64.isNullOrBlank()) ProfilePhotoManager.decodeBase64ToBitmap(photoBase64) else null
     }
+    var cachedRemoteBitmap by remember(photoUrl) {
+        mutableStateOf(
+            if (!photoUrl.isNullOrBlank()) ProfilePhotoManager.loadCachedRemoteBitmap(context, photoUrl) else null
+        )
+    }
+    LaunchedEffect(photoUrl) {
+        if (!photoUrl.isNullOrBlank() && cachedRemoteBitmap == null) {
+            val bytes = CloudinaryPhotoService.downloadImageBytes(photoUrl)
+            if (bytes != null) {
+                cachedRemoteBitmap = ProfilePhotoManager.cacheRemotePhotoBytes(context, photoUrl, bytes)
+            }
+        }
+    }
+    val customBitmap: Bitmap? = cachedRemoteBitmap ?: base64Bitmap
     val bg = when (avatarIndex.coerceIn(0, 3)) {
         0 -> DeepEmerald
         1 -> Color(0xFF3E1220)

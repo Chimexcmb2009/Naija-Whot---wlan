@@ -155,6 +155,7 @@ data class PlayerState(
     val name: String,
     val avatarIndex: Int = 0,
     val photoBase64: String? = null,
+    val photoUrl: String? = null,
     val eloRating: Int = 1000,
     val isAi: Boolean = false,
     val difficulty: AiDifficulty = AiDifficulty.NORMAL,
@@ -181,6 +182,7 @@ data class PlayerState(
         put("name", name)
         put("avatarIndex", avatarIndex)
         put("photoBase64", photoBase64 ?: JSONObject.NULL)
+        put("photoUrl", photoUrl ?: JSONObject.NULL)
         put("eloRating", eloRating)
         put("isAi", isAi)
         put("difficulty", difficulty.name)
@@ -209,11 +211,13 @@ data class PlayerState(
             }
             val countFromJson = obj.optInt("cardCount", hand.size)
             val photo = obj.optString("photoBase64").takeIf { it.isNotEmpty() && it != "null" }
+            val photoUrl = obj.optString("photoUrl").takeIf { it.isNotEmpty() && it != "null" }
             return PlayerState(
                 id = obj.getString("id"),
                 name = obj.getString("name"),
                 avatarIndex = obj.optInt("avatarIndex", 0),
                 photoBase64 = photo,
+                photoUrl = photoUrl,
                 eloRating = obj.optInt("eloRating", 1000),
                 isAi = obj.optBoolean("isAi", false),
                 difficulty = AiDifficulty.entries.firstOrNull {

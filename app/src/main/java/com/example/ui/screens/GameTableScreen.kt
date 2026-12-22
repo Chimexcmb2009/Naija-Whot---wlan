@@ -542,6 +542,7 @@ fun GameTableScreen(
                         PlayerAvatarView(
                             avatarIndex = localPlayer.avatarIndex,
                             photoBase64 = localPlayer.photoBase64,
+                            photoUrl = localPlayer.photoUrl,
                             size = 42.dp,
                             isActiveTurn = isMyTurn
                         )
@@ -925,6 +926,7 @@ private fun OpponentTableSeat(
                     PlayerAvatarView(
                         avatarIndex = player.avatarIndex,
                         photoBase64 = player.photoBase64,
+                        photoUrl = player.photoUrl,
                         size = 34.dp,
                         isActiveTurn = isCurrentTurn
                     )

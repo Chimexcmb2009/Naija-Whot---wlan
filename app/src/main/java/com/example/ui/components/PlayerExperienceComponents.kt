@@ -306,7 +306,7 @@ fun PhotoCropDialog(
                 Slider(
                     value = zoom,
                     onValueChange = { zoom = it },
-                    valueRange = 1f..2.6f,
+                    valueRange = 1f..3.0f,
                     colors = SliderDefaults.colors(
                         thumbColor = BrightGold,
                         activeTrackColor = AntiqueGold
@@ -315,30 +315,40 @@ fun PhotoCropDialog(
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = WarmCream.copy(alpha = 0.7f))
+                    TextButton(onClick = {
+                        zoom = 1.1f
+                        panX = 0f
+                        panY = 0f
+                    }) {
+                        Text("Reset", color = BrightGold.copy(alpha = 0.9f))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            val cropped = ProfilePhotoManager.cropAndScaleSquare(
-                                source = sourceBitmap,
-                                zoom = zoom,
-                                offsetXFraction = -panX,
-                                offsetYFraction = -panY,
-                                targetSize = 192
-                            )
-                            onConfirm(cropped)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AntiqueGold,
-                            contentColor = ObsidianEmerald
-                        ),
-                        modifier = Modifier.testTag("confirm_crop_photo_button")
-                    ) {
-                        Text("Save Photo", fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancel", color = WarmCream.copy(alpha = 0.7f))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Button(
+                            onClick = {
+                                val cropped = ProfilePhotoManager.cropAndScaleSquare(
+                                    source = sourceBitmap,
+                                    zoom = zoom,
+                                    offsetXFraction = -panX,
+                                    offsetYFraction = -panY,
+                                    targetSize = 192
+                                )
+                                onConfirm(cropped)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AntiqueGold,
+                                contentColor = ObsidianEmerald
+                            ),
+                            modifier = Modifier.testTag("confirm_crop_photo_button")
+                        ) {
+                            Text("Save Photo", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

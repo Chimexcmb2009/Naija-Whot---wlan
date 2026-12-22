@@ -8,17 +8,19 @@ import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.math.min
 
 /**
- * Compresses, crops, saves, and caches profile photos locally so they can be
- * shared over Local Wi-Fi Hotspot AND Online Firestore with minimal data usage.
+ * Compresses, crops, saves, and caches profile photos locally so they work
+ * 100% offline, share over Local Wi-Fi Hotspot, and sync via Cloudinary when online.
  */
 object ProfilePhotoManager {
     private const val LOCAL_PHOTO_FILE = "my_profile_photo.jpg"
     private const val PEER_CACHE_DIR = "peer_photos"
+    private const val REMOTE_CACHE_DIR = "remote_avatar_cache"
     private const val TARGET_SIZE_PX = 160
-    private const val JPEG_QUALITY = 72
+    private const val JPEG_QUALITY = 76
 
     fun decodeUriToBitmap(context: Context, uri: Uri): Bitmap? = try {
         context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -62,11 +64,20 @@ object ProfilePhotoManager {
         return file.absolutePath to base64
     }
 
-    fun loadLocalProfilePhotoBase64(context: Context): String? {
+    fun loadLocalProfilePhotoBytes(context: Context): ByteArray? {
         val file = File(context.filesDir, LOCAL_PHOTO_FILE)
         if (!file.exists()) return null
         return try {
-            Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+            file.readBytes().takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun loadLocalProfilePhotoBase64(context: Context): String? {
+        val bytes = loadLocalProfilePhotoBytes(context) ?: return null
+        return try {
+            Base64.encodeToString(bytes, Base64.NO_WRAP)
         } catch (_: Exception) {
             null
         }
@@ -89,6 +100,34 @@ object ProfilePhotoManager {
         }
     }
 
+    fun remoteCacheFile(context: Context, url: String): File {
+        val dir = File(context.cacheDir, REMOTE_CACHE_DIR).apply { mkdirs() }
+        val key = sha256Short(url.trim())
+        return File(dir, "$key.jpg")
+    }
+
+    fun loadCachedRemoteBitmap(context: Context, url: String?): Bitmap? {
+        if (url.isNullOrBlank()) return null
+        val file = remoteCacheFile(context, url)
+        if (!file.exists()) return null
+        return try {
+            BitmapFactory.decodeFile(file.absolutePath)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun cacheRemotePhotoBytes(context: Context, url: String, bytes: ByteArray): Bitmap? {
+        if (url.isBlank() || bytes.isEmpty()) return null
+        return try {
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            remoteCacheFile(context, url).writeBytes(bytes)
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun decodeBase64ToBitmap(base64: String?): Bitmap? {
         if (base64.isNullOrBlank()) return null
         return try {
@@ -97,5 +136,10 @@ object ProfilePhotoManager {
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun sha256Short(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.take(16).joinToString("") { "%02x".format(it) }
     }
 }

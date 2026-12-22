@@ -83,6 +83,7 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
     val activeOnlineRoom by viewModel.activeOnlineRoom.collectAsStateWithLifecycle()
     val leaderboard by viewModel.leaderboard.collectAsStateWithLifecycle()
     val leaderboardRegion by viewModel.leaderboardRegion.collectAsStateWithLifecycle()
+    val photoSyncStatus by viewModel.photoSyncStatus.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.feedbackMessage.collect { msg ->
@@ -268,6 +269,8 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
                         profile = profile,
                         achievements = achievements,
                         recentMatches = recentMatches,
+                        photoSyncStatus = photoSyncStatus,
+                        onRetryPhotoSync = viewModel::retryPendingPhotoUpload,
                         onSaveProfile = viewModel::updateProfile,
                         onSavePhoto = viewModel::saveCustomPhoto,
                         onRemovePhoto = viewModel::removeCustomPhoto,

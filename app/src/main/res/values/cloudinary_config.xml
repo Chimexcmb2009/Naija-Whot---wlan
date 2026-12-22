@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Public, non-secret Cloudinary configuration (Free plan).
+  SECURITY: NEVER place CLOUDINARY_API_SECRET or private credentials in this file or anywhere in the APK.
+  Use a free backend signing endpoint (see docs/CLOUDINARY_SIGNER_SETUP.md) for signed uploads.
+-->
+<resources>
+    <string name="cloudinary_cloud_name" translatable="false"></string>
+    <string name="cloudinary_signing_endpoint" translatable="false"></string>
+    <string name="cloudinary_unsigned_upload_preset" translatable="false"></string>
+</resources>

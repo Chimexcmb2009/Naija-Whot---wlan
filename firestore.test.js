@@ -116,6 +116,30 @@ test('online_profiles enforces owner write and allows signed-in leaderboard read
       nickname: 'QueenOfWhot',
       eloRating: 1420,
       wins: 12,
+      photoUrl: 'https://res.cloudinary.com/demo/image/upload/v1/naija_whot/avatars/player_alice.jpg',
+      updatedAt: new Date()
+    })
+  );
+
+  // Reject insecure http:// URL or oversized URL
+  await assertFails(
+    alice.collection('online_profiles').doc('alice').update({
+      photoUrl: 'http://res.cloudinary.com/demo/image/upload/avatar.jpg',
+      updatedAt: new Date()
+    })
+  );
+  await assertFails(
+    alice.collection('online_profiles').doc('alice').update({
+      photoUrl: 'https://res.cloudinary.com/' + 'a'.repeat(520),
+      updatedAt: new Date()
+    })
+  );
+
+  // Allow owner to remove photo fields cleanly
+  await assertSucceeds(
+    alice.collection('online_profiles').doc('alice').update({
+      photoUrl: null,
+      photoBase64: null,
       updatedAt: new Date()
     })
   );

@@ -317,6 +317,7 @@ fun OnlineMultiplayerScreen(
                                     PlayerAvatarView(
                                         avatarIndex = p.avatarIndex,
                                         photoBase64 = p.photoBase64,
+                                        photoUrl = p.photoUrl,
                                         size = 38.dp
                                     )
                                     Spacer(Modifier.width(10.dp))
@@ -668,6 +669,7 @@ fun OnlineMultiplayerScreen(
                                             PlayerAvatarView(
                                                 avatarIndex = entry.avatarIndex,
                                                 photoBase64 = entry.photoBase64,
+                                                photoUrl = entry.photoUrl,
                                                 size = 38.dp
                                             )
                                             Spacer(Modifier.width(10.dp))

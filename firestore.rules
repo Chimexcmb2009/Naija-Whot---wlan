@@ -32,6 +32,7 @@ service cloud.firestore {
              data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 24 &&
              data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 3 &&
              (!('photoBase64' in data) || data.photoBase64 == null || (data.photoBase64 is string && data.photoBase64.size() <= 45000)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 512 && data.photoUrl.matches('^https://.+')) ) &&
              data.region is string && data.region.size() >= 2 && data.region.size() <= 6 &&
              data.eloRating is int && data.eloRating >= 100 && data.eloRating <= 4000 &&
              data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
@@ -92,7 +93,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'nickname', 'avatarIndex', 'region', 'eloRating', 'wins', 'losses', 'level', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'nickname', 'avatarIndex', 'photoBase64', 'region', 'eloRating', 'wins', 'losses', 'tournamentsWon', 'level', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'avatarIndex', 'photoBase64', 'photoUrl', 'region', 'eloRating', 'wins', 'losses', 'tournamentsWon', 'level', 'createdAt', 'updatedAt']) &&
                        isValidOnlineProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -101,7 +102,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidOnlineProfile(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarIndex', 'photoBase64', 'region', 'eloRating', 'wins', 'losses', 'tournamentsWon', 'level', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarIndex', 'photoBase64', 'photoUrl', 'region', 'eloRating', 'wins', 'losses', 'tournamentsWon', 'level', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }

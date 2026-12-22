@@ -56,12 +56,14 @@ class OnlineMultiplayerRepository(private val context: Context) {
         nickname: String,
         avatarIndex: Int,
         photoBase64: String?,
+        photoUrl: String? = null,
         regionCode: String,
         eloRating: Int,
         wins: Int,
         losses: Int,
         tournamentsWon: Int,
-        level: Int
+        level: Int,
+        clearPhotoFields: Boolean = false
     ): Result<OnlineProfile> {
         val uid = currentUid() ?: return Result.failure(IllegalStateException("Not signed in."))
         val path = "online_profiles/$uid"
@@ -74,12 +76,14 @@ class OnlineMultiplayerRepository(private val context: Context) {
             val cleanRegion = regionCode.trim().uppercase().take(6).ifEmpty { "NG" }.let {
                 if (it.length < 2) "NG" else it
             }
+            val safePhotoUrl = photoUrl?.trim()?.takeIf {
+                it.startsWith("https://", ignoreCase = true) && it.length <= 512
+            }
             if (!snap.exists()) {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "nickname" to cleanNick,
                     "avatarIndex" to avatarIndex.coerceIn(0, 3),
-                    "photoBase64" to photoBase64?.take(42000),
                     "region" to cleanRegion,
                     "eloRating" to eloRating.coerceIn(100, 4000),
                     "wins" to wins.coerceIn(0, 100000),
@@ -88,13 +92,14 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     "level" to level.coerceIn(1, 500),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
+                )
+                if (!clearPhotoFields && photoBase64 != null) payload["photoBase64"] = photoBase64.take(42000)
+                if (!clearPhotoFields && safePhotoUrl != null) payload["photoUrl"] = safePhotoUrl
                 docRef.set(payload).await()
             } else {
-                val update = mapOf(
+                val update = mutableMapOf<String, Any?>(
                     "nickname" to cleanNick,
                     "avatarIndex" to avatarIndex.coerceIn(0, 3),
-                    "photoBase64" to photoBase64?.take(42000),
                     "region" to cleanRegion,
                     "eloRating" to eloRating.coerceIn(100, 4000),
                     "wins" to wins.coerceIn(0, 100000),
@@ -102,7 +107,14 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     "tournamentsWon" to tournamentsWon.coerceIn(0, 10000),
                     "level" to level.coerceIn(1, 500),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
+                )
+                if (clearPhotoFields) {
+                    update["photoBase64"] = null
+                    update["photoUrl"] = null
+                } else {
+                    if (photoBase64 != null) update["photoBase64"] = photoBase64.take(42000)
+                    if (safePhotoUrl != null) update["photoUrl"] = safePhotoUrl
+                }
                 docRef.update(update).await()
             }
             val fresh = docRef.get().await()
@@ -198,6 +210,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
         nickname: String,
         avatarIndex: Int,
         photoBase64: String?,
+        photoUrl: String? = null,
         eloRating: Int,
         maxPlayers: Int,
         isPublic: Boolean,
@@ -217,6 +230,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 name = cleanHostName,
                 avatarIndex = avatarIndex.coerceIn(0, 3),
                 photoBase64 = photoBase64?.take(42000),
+                photoUrl = sanitizePhotoUrl(photoUrl),
                 eloRating = eloRating.coerceIn(100, 4000),
                 cardCount = 0,
                 isHost = true,
@@ -264,6 +278,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
         nickname: String,
         avatarIndex: Int,
         photoBase64: String?,
+        photoUrl: String? = null,
         eloRating: Int,
         isRanked: Boolean
     ): Result<OnlineRoom> {
@@ -285,13 +300,14 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 }
 
             if (candidate != null) {
-                joinRoomInternal(candidate, nickname, avatarIndex, photoBase64, eloRating, "")
+                joinRoomInternal(candidate, nickname, avatarIndex, photoBase64, photoUrl, eloRating, "")
             } else {
                 createRoom(
                     roomName = if (isRanked) "Ranked Arena" else "Casual Table",
                     nickname = nickname,
                     avatarIndex = avatarIndex,
                     photoBase64 = photoBase64,
+                    photoUrl = photoUrl,
                     eloRating = eloRating,
                     maxPlayers = 4,
                     isPublic = true,
@@ -312,6 +328,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
         nickname: String,
         avatarIndex: Int,
         photoBase64: String?,
+        photoUrl: String? = null,
         eloRating: Int
     ): Result<OnlineRoom> {
         val cleanCode = roomCode.trim().uppercase()
@@ -326,7 +343,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
             val doc = snap.documents.firstOrNull()
                 ?: return Result.failure(IllegalStateException("No open room found with code $cleanCode."))
             val room = OnlineRoom.fromMap(doc.id, doc.data ?: emptyMap())
-            joinRoomInternal(room, nickname, avatarIndex, photoBase64, eloRating, roomPassword)
+            joinRoomInternal(room, nickname, avatarIndex, photoBase64, photoUrl, eloRating, roomPassword)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -340,14 +357,16 @@ class OnlineMultiplayerRepository(private val context: Context) {
         nickname: String,
         avatarIndex: Int,
         photoBase64: String?,
+        photoUrl: String? = null,
         eloRating: Int
-    ): Result<OnlineRoom> = joinRoomInternal(room, nickname, avatarIndex, photoBase64, eloRating, roomPassword)
+    ): Result<OnlineRoom> = joinRoomInternal(room, nickname, avatarIndex, photoBase64, photoUrl, eloRating, roomPassword)
 
     private suspend fun joinRoomInternal(
         room: OnlineRoom,
         nickname: String,
         avatarIndex: Int,
         photoBase64: String?,
+        photoUrl: String?,
         eloRating: Int,
         roomPassword: String
     ): Result<OnlineRoom> {
@@ -375,6 +394,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
                         name = cleanName,
                         avatarIndex = avatarIndex.coerceIn(0, 3),
                         photoBase64 = photoBase64?.take(42000),
+                        photoUrl = sanitizePhotoUrl(photoUrl),
                         eloRating = eloRating.coerceIn(100, 4000),
                         cardCount = 0,
                         isHost = false,
@@ -452,6 +472,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     name = p.name,
                     avatarIndex = p.avatarIndex,
                     photoBase64 = p.photoBase64,
+                    photoUrl = p.photoUrl,
                     eloRating = p.eloRating,
                     isAi = p.isAi,
                     difficulty = aiDifficulty,
@@ -469,6 +490,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     name = ps.name,
                     avatarIndex = ps.avatarIndex,
                     photoBase64 = ps.photoBase64,
+                    photoUrl = ps.photoUrl,
                     eloRating = ps.eloRating,
                     cardCount = ps.hand.size,
                     isHost = ps.isHost,
@@ -841,6 +863,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 name = summary.name,
                 avatarIndex = summary.avatarIndex,
                 photoBase64 = summary.photoBase64,
+                photoUrl = summary.photoUrl,
                 eloRating = summary.eloRating,
                 isAi = summary.isAi,
                 hand = hand,
@@ -889,6 +912,9 @@ class OnlineMultiplayerRepository(private val context: Context) {
             eventSequence = room.eventSequence
         )
     }
+
+    private fun sanitizePhotoUrl(raw: String?): String? =
+        raw?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) && it.length <= 512 }
 
     private fun generateRoomCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

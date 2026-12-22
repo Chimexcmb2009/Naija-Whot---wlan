@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.game.RankTier
 import com.example.game.RankingSystem
 import kotlinx.coroutines.flow.Flow
@@ -20,6 +22,8 @@ data class PlayerProfileEntity(
     val nickname: String = "Naija Champ",
     val avatarIndex: Int = 0,
     val customPhotoBase64: String? = null,
+    val customPhotoUrl: String? = null,
+    val photoSyncPending: Boolean = false,
     val regionCode: String = "NG",
     val eloRating: Int = 1000,
     val totalGames: Int = 0,
@@ -91,7 +95,7 @@ interface ProfileDao {
 
 @Database(
     entities = [PlayerProfileEntity::class, MatchHistoryEntity::class, AchievementEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class WhotDatabase : RoomDatabase() {
@@ -101,13 +105,22 @@ abstract class WhotDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: WhotDatabase? = null
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN customPhotoUrl TEXT")
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN photoSyncPending INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): WhotDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     WhotDatabase::class.java,
                     "naija_whot_unleashed.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_2_3)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build().also { INSTANCE = it }
             }
     }
 }
@@ -137,7 +150,34 @@ class WhotRepository(private val dao: ProfileDao) {
 
     suspend fun updateProfilePhoto(photoBase64: String?) {
         val current = dao.getProfileOnce() ?: PlayerProfileEntity()
-        dao.upsertProfile(current.copy(customPhotoBase64 = photoBase64))
+        dao.upsertProfile(
+            current.copy(
+                customPhotoBase64 = photoBase64,
+                customPhotoUrl = if (photoBase64 == null) null else current.customPhotoUrl,
+                photoSyncPending = photoBase64 != null
+            )
+        )
+    }
+
+    suspend fun markProfilePhotoUploaded(photoUrl: String) {
+        val current = dao.getProfileOnce() ?: return
+        dao.upsertProfile(
+            current.copy(
+                customPhotoUrl = photoUrl,
+                photoSyncPending = false
+            )
+        )
+    }
+
+    suspend fun clearProfilePhoto() {
+        val current = dao.getProfileOnce() ?: PlayerProfileEntity()
+        dao.upsertProfile(
+            current.copy(
+                customPhotoBase64 = null,
+                customPhotoUrl = null,
+                photoSyncPending = false
+            )
+        )
     }
 
     suspend fun recordMatchResult(
