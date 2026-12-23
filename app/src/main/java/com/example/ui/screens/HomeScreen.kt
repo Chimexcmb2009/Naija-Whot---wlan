@@ -65,6 +65,7 @@ import com.example.R
 import com.example.data.PlayerProfileEntity
 import com.example.game.WhotShape
 import com.example.network.NetworkStatus
+import com.example.ui.components.CopyrightWatermark
 import com.example.ui.components.EmeraldMenuTile
 import com.example.ui.components.GoldLuxuryButton
 import com.example.ui.components.NetworkQualityPill
@@ -367,7 +368,9 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
+                CopyrightWatermark()
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

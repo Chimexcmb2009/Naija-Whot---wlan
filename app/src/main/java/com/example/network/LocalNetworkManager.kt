@@ -12,6 +12,8 @@ import com.example.game.HouseRules
 import com.example.game.MoveResult
 import com.example.game.PlayerState
 import com.example.game.RankingSystem
+import com.example.game.VoiceEvent
+import com.example.game.VoiceEventType
 import com.example.game.WhotAi
 import com.example.game.WhotEngine
 import com.example.game.WhotShape
@@ -70,6 +72,9 @@ class LocalNetworkManager(private val context: Context) {
     private val _lobbyNotifications = MutableSharedFlow<LobbyNotification>(extraBufferCapacity = 16)
     val lobbyNotifications: SharedFlow<LobbyNotification> = _lobbyNotifications.asSharedFlow()
 
+    private val _voiceEvents = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 16)
+    val voiceEvents: SharedFlow<VoiceEvent> = _voiceEvents.asSharedFlow()
+
     private val _localPlayerId = MutableStateFlow<String?>(null)
     val localPlayerId: StateFlow<String?> = _localPlayerId.asStateFlow()
 
@@ -88,6 +93,7 @@ class LocalNetworkManager(private val context: Context) {
 
     private var currentRoomId = ""
     private var currentRoomName = ""
+    private var currentHostUserId = ""
     private var currentHostName = ""
     private var currentMaxPlayers = 4
     private var currentIsPublic = true
@@ -124,8 +130,9 @@ class LocalNetworkManager(private val context: Context) {
         stopAll()
         isHostRole = true
         currentRoomId = UUID.randomUUID().toString().take(8)
-        currentRoomName = roomName.trim().ifEmpty { "$hostNickname's Table" }
-        currentHostName = hostNickname.trim().ifEmpty { "Host" }
+        // Room name is strictly independent of the host's username.
+        currentRoomName = roomName.trim().take(40).ifEmpty { "Whot Table" }
+        currentHostName = hostNickname.trim().take(24).ifEmpty { "Host" }
         currentMaxPlayers = maxPlayers.coerceIn(2, 5)
         currentIsPublic = isPublic
         currentPasswordHash = roomPassword.trim().takeIf { it.isNotEmpty() }?.let { RankingSystem.sha256Hex(it) }
@@ -133,6 +140,7 @@ class LocalNetworkManager(private val context: Context) {
         currentHouseRules = houseRules
 
         val hostId = "host_${UUID.randomUUID().toString().take(6)}"
+        currentHostUserId = hostId
         _localPlayerId.value = hostId
 
         lobbyPlayers.clear()
@@ -179,7 +187,8 @@ class LocalNetworkManager(private val context: Context) {
                         val beacon = LanProtocol.encodeDiscoveryBeacon(
                             roomId = currentRoomId,
                             roomName = currentRoomName,
-                            hostName = currentHostName,
+                            hostUserId = currentHostUserId,
+                            hostUsername = currentHostName,
                             port = LanConstants.TCP_PORT,
                             playerCount = lobbyPlayers.size,
                             maxPlayers = currentMaxPlayers,
@@ -276,6 +285,7 @@ class LocalNetworkManager(private val context: Context) {
                 )
                 _gameState.value = newState
                 emitLobbyNotif("GAME STARTING! SHUFFLE UP!", LobbyVoiceType.GAME_STARTING)
+                newState.lastVoiceEvent?.let { broadcastVoiceEventLocked(it) }
                 emitHostingState(isMatchActive = true)
                 broadcastLobbyLocked(isMatchActive = true, eventMessage = "Game starting!")
                 broadcastGameStateLocked(newState)
@@ -380,13 +390,35 @@ class LocalNetworkManager(private val context: Context) {
                 sendLineSafe(writer, JSONObject().apply {
                     put("type", LanProtocol.TYPE_JOIN_ACK)
                     put("playerId", assignedId)
+                    put("roomId", currentRoomId)
                     put("roomName", currentRoomName)
+                    put("hostUserId", currentHostUserId)
+                    put("hostUsername", currentHostName)
                     put("maxPlayers", currentMaxPlayers)
                 }.toString())
 
                 stateMutex.withLock {
                     emitHostingState(isMatchActive = _gameState.value != null)
                     broadcastLobbyLocked(isMatchActive = _gameState.value != null, eventMessage = "$nickname joined the room.")
+                    broadcastVoiceEventLocked(
+                        VoiceEvent(
+                            eventId = "lan_${currentRoomId}_${notifSeq.incrementAndGet()}_JOIN",
+                            type = VoiceEventType.PLAYER_JOINED,
+                            phrase = "$nickname has joined!",
+                            actorName = nickname,
+                            timestampMs = System.currentTimeMillis()
+                        )
+                    )
+                    if (lobbyPlayers.size >= currentMaxPlayers) {
+                        broadcastVoiceEventLocked(
+                            VoiceEvent(
+                                eventId = "lan_${currentRoomId}_${notifSeq.incrementAndGet()}_FULL",
+                                type = VoiceEventType.ROOM_FULL,
+                                phrase = "Room full! Ready to play!",
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
                     _gameState.value?.let { broadcastGameStateLocked(it) }
                 }
 
@@ -470,6 +502,15 @@ class LocalNetworkManager(private val context: Context) {
             emitLobbyNotif("$peerName left the room.", LobbyVoiceType.PLAYER_LEFT, subjectName = peerName)
             emitHostingState(isMatchActive = _gameState.value != null)
             broadcastLobbyLocked(isMatchActive = _gameState.value != null, eventMessage = "$peerName left the room.")
+            broadcastVoiceEventLocked(
+                VoiceEvent(
+                    eventId = "lan_${currentRoomId}_${notifSeq.incrementAndGet()}_LEAVE",
+                    type = VoiceEventType.PLAYER_LEFT,
+                    phrase = "$peerName has left!",
+                    actorName = peerName,
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
         }
     }
 
@@ -478,6 +519,8 @@ class LocalNetworkManager(private val context: Context) {
         _connectionState.value = LanConnectionState.Hosting(
             roomId = currentRoomId,
             roomName = currentRoomName,
+            hostUserId = currentHostUserId,
+            hostUsername = currentHostName,
             hostIp = localIp,
             maxPlayers = currentMaxPlayers,
             isPublic = currentIsPublic,
@@ -491,13 +534,22 @@ class LocalNetworkManager(private val context: Context) {
 
     private fun broadcastLobbyLocked(isMatchActive: Boolean, eventMessage: String? = null) {
         val payload = LanProtocol.encodeLobbyUpdate(
+            roomId = currentRoomId,
             roomName = currentRoomName,
+            hostUserId = currentHostUserId,
+            hostUsername = currentHostName,
             maxPlayers = currentMaxPlayers,
             players = lobbyPlayers,
             houseRules = currentHouseRules,
             isMatchActive = isMatchActive,
             eventMessage = eventMessage
         )
+        clientHandlers.values.forEach { conn -> sendLineSafe(conn.writer, payload) }
+    }
+
+    private fun broadcastVoiceEventLocked(event: VoiceEvent) {
+        _voiceEvents.tryEmit(event)
+        val payload = LanProtocol.encodeVoiceEvent(event)
         clientHandlers.values.forEach { conn -> sendLineSafe(conn.writer, payload) }
     }
 
@@ -601,12 +653,18 @@ class LocalNetworkManager(private val context: Context) {
                     throw IllegalStateException(ack.optString("message", "Could not join room."))
                 }
                 val assignedId = ack.getString("playerId")
-                val roomName = ack.optString("roomName", "Whot Table")
+                val roomId = ack.optString("roomId", "")
+                val roomName = ack.optString("roomName", "Whot Table").ifBlank { "Whot Table" }
+                val hostUserId = ack.optString("hostUserId", "")
+                val hostUsername = ack.optString("hostUsername", "Host").ifBlank { "Host" }
                 val maxP = ack.optInt("maxPlayers", 4)
                 _localPlayerId.value = assignedId
 
                 _connectionState.value = LanConnectionState.JoinedLobby(
+                    roomId = roomId,
                     roomName = roomName,
+                    hostUserId = hostUserId,
+                    hostUsername = hostUsername,
                     hostIp = cleanIp,
                     localPlayerId = assignedId,
                     maxPlayers = maxP,
@@ -631,7 +689,10 @@ class LocalNetworkManager(private val context: Context) {
                                 emitLobbyNotif(ev, LobbyVoiceType.NONE)
                             }
                             _connectionState.value = LanConnectionState.JoinedLobby(
-                                roomName = msg.optString("roomName", roomName),
+                                roomId = msg.optString("roomId", roomId),
+                                roomName = msg.optString("roomName", roomName).ifBlank { "Whot Table" },
+                                hostUserId = msg.optString("hostUserId", hostUserId),
+                                hostUsername = msg.optString("hostUsername", hostUsername).ifBlank { "Host" },
                                 hostIp = cleanIp,
                                 localPlayerId = assignedId,
                                 maxPlayers = msg.optInt("maxPlayers", maxP),
@@ -639,6 +700,11 @@ class LocalNetworkManager(private val context: Context) {
                                 houseRules = rules,
                                 isMatchActive = active
                             )
+                        }
+                        LanProtocol.TYPE_VOICE_EVENT -> {
+                            msg.optJSONObject("voiceEvent")?.let { VoiceEvent.fromJson(it) }?.let { ve ->
+                                _voiceEvents.tryEmit(ve)
+                            }
                         }
                         LanProtocol.TYPE_STATE_UPDATE -> {
                             _gameState.value = GameState.fromJson(msg.getJSONObject("state"))
@@ -710,7 +776,7 @@ class LocalNetworkManager(private val context: Context) {
     fun updateHostAiTurnIfNeeded(state: GameState) {
         if (!isHostRole || state.phase != GamePhase.PLAYING || !state.currentPlayer.isAi) return
         scope.launch {
-            delay(850L)
+            delay(1450L)
             stateMutex.withLock {
                 val latest = _gameState.value ?: return@withLock
                 if (latest.phase != GamePhase.PLAYING || !latest.currentPlayer.isAi) return@withLock

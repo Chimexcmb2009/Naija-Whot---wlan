@@ -175,11 +175,18 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                     val bannerId = lanGame.lastActionBanner?.id ?: -1L
                     if (bannerId > lastPlayedBannerId) {
                         lastPlayedBannerId = bannerId
-                        announceGameBannerIfNeeded(lanGame)
+                        lanGame.lastVoiceEvent?.let { ve ->
+                            voiceEngine.playVoiceEvent(ve, _localPlayerId.value, lanGame.winnerId)
+                        }
                         if (lanGame.phase == GamePhase.ROUND_OVER) {
                             handleRoundOverStats(lanGame, isCompetitive = true)
                         } else {
-                            soundEngine.playSound(SoundHint.CARD_PLAY)
+                            if (lanGame.lastMoveEvent?.isDraw == true) {
+                                soundEngine.playSound(SoundHint.CARD_DRAW)
+                            } else {
+                                soundEngine.playSound(SoundHint.CARD_PLAY)
+                            }
+                            maybeAnnounceYourTurn(lanGame)
                         }
                     }
                     networkManager.updateHostAiTurnIfNeeded(lanGame)
@@ -187,15 +194,22 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            networkManager.voiceEvents.collect { ve ->
+                voiceEngine.playVoiceEvent(ve, _localPlayerId.value)
+            }
+        }
+        viewModelScope.launch {
             networkManager.lobbyNotifications.collect { notif ->
                 _lobbyNotification.value = notif
-                when (notif.voiceType) {
-                    LobbyVoiceType.PLAYER_JOINED -> voiceEngine.announcePlayerJoined(notif.subjectName)
-                    LobbyVoiceType.PLAYER_LEFT -> voiceEngine.announcePlayerLeft(notif.subjectName)
-                    LobbyVoiceType.WAITING -> voiceEngine.announceWaiting(notif.remainingSlots)
-                    LobbyVoiceType.ROOM_FULL -> voiceEngine.announceRoomFull()
-                    LobbyVoiceType.GAME_STARTING -> voiceEngine.announceGameStarting()
-                    LobbyVoiceType.NONE -> Unit
+                if (networkManager.isHost) {
+                    when (notif.voiceType) {
+                        LobbyVoiceType.PLAYER_JOINED -> voiceEngine.announcePlayerJoined(notif.subjectName)
+                        LobbyVoiceType.PLAYER_LEFT -> voiceEngine.announcePlayerLeft(notif.subjectName)
+                        LobbyVoiceType.WAITING -> voiceEngine.announceWaiting(notif.remainingSlots)
+                        LobbyVoiceType.ROOM_FULL -> voiceEngine.announceRoomFull()
+                        LobbyVoiceType.GAME_STARTING -> voiceEngine.announceGameStarting()
+                        LobbyVoiceType.NONE -> Unit
+                    }
                 }
             }
         }
@@ -254,6 +268,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         lastRecordedGameId = null
         lastPlayedBannerId = -1L
         lastTurnVoiceKey = ""
+        voiceEngine.resetSessionGuards()
 
         val p = profile.value
         val aiNames = listOf("Adaeze", "Emeka", "Zainab", "Chinedu")
@@ -291,7 +306,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         )
         _localGameState.value = state
         soundEngine.playSound(SoundHint.CARD_DEAL)
-        voiceEngine.announceGameStarting()
+        state.lastVoiceEvent?.let { voiceEngine.playVoiceEvent(it, _localPlayerId.value) }
         scheduleAiTurnIfNeeded(state)
     }
 
@@ -393,8 +408,8 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         when (val result = WhotEngine.playCard(state, _localPlayerId.value, cardId)) {
             is MoveResult.Success -> {
                 soundEngine.playSound(result.soundHint)
-                if (result.effectTriggered != SpecialEffect.NONE) {
-                    voiceEngine.announceSpecialCard(result.effectTriggered)
+                result.state.lastVoiceEvent?.let { ve ->
+                    voiceEngine.playVoiceEvent(ve, _localPlayerId.value, result.state.winnerId)
                 }
                 applyLocalState(result.state)
             }
@@ -527,7 +542,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         if (!current.isAi) return
 
         aiTurnJob = viewModelScope.launch {
-            delay(850L)
+            delay(1450L)
             val latest = _localGameState.value ?: return@launch
             if (latest.phase != GamePhase.PLAYING || !latest.currentPlayer.isAi) return@launch
             val decision = WhotAi.chooseMove(latest, latest.currentPlayerIndex)
@@ -538,12 +553,10 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                     working = annRes.state
                     _localGameState.value = working
                     soundEngine.playSound(SoundHint.ANNOUNCEMENT)
-                    when (ann) {
-                        AnnouncementType.LAST_CARD -> voiceEngine.announceLastCard()
-                        AnnouncementType.SEMI_LAST -> voiceEngine.announceSemiLast()
-                        AnnouncementType.CHECK_UP -> Unit
+                    working.lastVoiceEvent?.let { ve ->
+                        voiceEngine.playVoiceEvent(ve, _localPlayerId.value)
                     }
-                    delay(420L)
+                    delay(620L)
                 }
             }
             val result = if (decision.cardId != null) {
@@ -553,8 +566,8 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (result is MoveResult.Success) {
                 soundEngine.playSound(result.soundHint)
-                if (result.effectTriggered != SpecialEffect.NONE) {
-                    voiceEngine.announceSpecialCard(result.effectTriggered)
+                result.state.lastVoiceEvent?.let { ve ->
+                    voiceEngine.playVoiceEvent(ve, _localPlayerId.value, result.state.winnerId)
                 }
                 applyLocalState(result.state)
             }
@@ -580,9 +593,23 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
             isTournament = state.mode == GameMode.TOURNAMENT
         )
 
-        soundEngine.playSound(if (humanWon) SoundHint.VICTORY else SoundHint.DEFEAT)
+        val isDraw = state.isDrawResult
+        soundEngine.playSound(
+            when {
+                isDraw -> SoundHint.DRAW
+                humanWon -> SoundHint.VICTORY
+                else -> SoundHint.DEFEAT
+            }
+        )
         val winnerName = state.winner?.name ?: "Champion"
-        voiceEngine.announceCheckUp(winnerName, humanWon)
+        val gameOverEvent = state.lastVoiceEvent
+        if (gameOverEvent != null) {
+            voiceEngine.playVoiceEvent(gameOverEvent, localId, state.winnerId)
+        } else if (isDraw) {
+            voiceEngine.announceDraw()
+        } else {
+            voiceEngine.announceCheckUp(winnerName, humanWon)
+        }
 
         viewModelScope.launch {
             repository.recordMatchResult(
@@ -761,7 +788,8 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                 maxPlayers = maxPlayers,
                 isPublic = isPublic,
                 isRanked = isRanked,
-                roomPassword = password
+                roomPassword = password,
+                penaltyRuleMode = preferences.value.houseRules.penaltyRuleMode
             )
             _onlineBusy.value = false
             res.onSuccess { enterOnlineRoom(it) }
@@ -862,11 +890,31 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         _localPlayerId.value = _firebaseUser.value?.uid ?: ""
         lastRecordedGameId = null
         lastPlayedBannerId = -1L
+        voiceEngine.resetSessionGuards()
+        // Prevent stale pre-join voice events from replaying on reconnect/join.
+        voiceEngine.setReconnectBaseline(System.currentTimeMillis())
+        room.voiceEventId?.let { voiceEngine.markEventSeen(it) }
 
         activeRoomJob = viewModelScope.launch {
             onlineRepository.observeRoom(room.id).collect { liveRoom ->
                 if (liveRoom != null) {
                     _activeOnlineRoom.value = liveRoom
+                    val liveVoice = liveRoom.voiceEventId?.let { id ->
+                        liveRoom.voiceEventPhrase?.let { phrase ->
+                            com.example.game.VoiceEvent(
+                                eventId = id,
+                                type = com.example.game.VoiceEventType.fromName(liveRoom.voiceEventType),
+                                phrase = phrase,
+                                actorName = liveRoom.voiceEventActor.orEmpty(),
+                                detail = liveRoom.voiceEventDetail.orEmpty(),
+                                timestampMs = if (liveRoom.voiceEventTimeMs > 0L) liveRoom.voiceEventTimeMs else System.currentTimeMillis()
+                            )
+                        }
+                    }
+                    if (liveRoom.status == "WAITING" && liveVoice != null && liveRoom.eventSequence > lastPlayedBannerId) {
+                        lastPlayedBannerId = liveRoom.eventSequence
+                        voiceEngine.playVoiceEvent(liveVoice, _localPlayerId.value)
+                    }
                     if (liveRoom.status == "PLAYING" || liveRoom.status == "ROUND_OVER") {
                         val mapped = onlineRepository.mapRoomToGameState(liveRoom, _myOnlineHand.value)
                         _localGameState.value = mapped
@@ -875,7 +923,14 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
                             if (liveRoom.status == "ROUND_OVER") {
                                 handleRoundOverStats(mapped, isCompetitive = liveRoom.isRanked)
                             } else {
-                                soundEngine.playSound(SoundHint.CARD_PLAY)
+                                if (liveVoice != null) {
+                                    voiceEngine.playVoiceEvent(liveVoice, _localPlayerId.value, liveRoom.winnerId)
+                                }
+                                if (liveRoom.lastMoveIsDraw) {
+                                    soundEngine.playSound(SoundHint.CARD_DRAW)
+                                } else {
+                                    soundEngine.playSound(SoundHint.CARD_PLAY)
+                                }
                                 maybeAnnounceYourTurn(mapped)
                             }
                         }
@@ -902,7 +957,7 @@ class WhotViewModel(application: Application) : AndroidViewModel(application) {
         if (!activePlayer.isAi) return
         onlineAiJob?.cancel()
         onlineAiJob = viewModelScope.launch {
-            delay(1050L)
+            delay(1550L)
             val latest = _activeOnlineRoom.value ?: return@launch
             if (latest.id == room.id && latest.eventSequence == room.eventSequence) {
                 onlineRepository.executeOnlineAiTurn(latest, AiDifficulty.NORMAL)

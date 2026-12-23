@@ -86,20 +86,100 @@ enum class AnnouncementType(val label: String) {
     CHECK_UP("Check Up!")
 }
 
+enum class PenaltyRuleMode(val label: String, val description: String) {
+    CANCEL_ON_DEFENSE(
+        "Cancel on Defense (Default)",
+        "Defending with Pick Two/Three cancels the penalty completely. Zero cards picked."
+    ),
+    STACK_PENALTIES(
+        "Stack Penalties (Classic House)",
+        "Defending adds +2 or +3 onto the next player's penalty."
+    );
+
+    companion object {
+        fun fromName(name: String?): PenaltyRuleMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: CANCEL_ON_DEFENSE
+    }
+}
+
+enum class VoiceEventType {
+    SPECIAL_CARD,
+    PENALTY_CANCELLED,
+    WHOT_SHAPE_CHOSEN,
+    LAST_CARD,
+    SEMI_LAST,
+    CHECK_UP,
+    GAME_OVER,
+    DRAW_RESULT,
+    PLAYER_JOINED,
+    PLAYER_LEFT,
+    ROOM_FULL,
+    GAME_STARTING,
+    YOUR_TURN;
+
+    companion object {
+        fun fromName(name: String?): VoiceEventType =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: SPECIAL_CARD
+    }
+}
+
 /**
- * Synchronized animation event describing a card traveling across the table.
+ * Authoritative, deduplicated voice announcement event synchronized across
+ * Local Wi-Fi and Online Firestore multiplayer sessions. No live audio is sent;
+ * each device renders the phrase locally using its own TTS volume/mute settings.
+ */
+data class VoiceEvent(
+    val eventId: String,
+    val type: VoiceEventType,
+    val phrase: String,
+    val actorName: String = "",
+    val detail: String = "",
+    val timestampMs: Long = System.currentTimeMillis()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("eventId", eventId)
+        put("type", type.name)
+        put("phrase", phrase)
+        put("actorName", actorName)
+        put("detail", detail)
+        put("timestampMs", timestampMs)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): VoiceEvent? {
+            val id = obj.optString("eventId").trim()
+            val phrase = obj.optString("phrase").trim()
+            if (id.isEmpty() || phrase.isEmpty()) return null
+            return VoiceEvent(
+                eventId = id,
+                type = VoiceEventType.fromName(obj.optString("type")),
+                phrase = phrase,
+                actorName = obj.optString("actorName", ""),
+                detail = obj.optString("detail", ""),
+                timestampMs = obj.optLong("timestampMs", System.currentTimeMillis())
+            )
+        }
+    }
+}
+
+/**
+ * Synchronized animation event describing card(s) traveling across the table.
  */
 data class CardPlayEvent(
     val sequence: Long,
     val playerId: String,
     val card: WhotCard,
-    val isDraw: Boolean = false
+    val isDraw: Boolean = false,
+    val drawCount: Int = 1,
+    val effect: SpecialEffect = SpecialEffect.NONE
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("sequence", sequence)
         put("playerId", playerId)
         put("card", card.toJson())
         put("isDraw", isDraw)
+        put("drawCount", drawCount)
+        put("effect", effect.name)
     }
 
     companion object {
@@ -107,7 +187,9 @@ data class CardPlayEvent(
             sequence = obj.getLong("sequence"),
             playerId = obj.getString("playerId"),
             card = WhotCard.fromJson(obj.getJSONObject("card")),
-            isDraw = obj.optBoolean("isDraw", false)
+            isDraw = obj.optBoolean("isDraw", false),
+            drawCount = obj.optInt("drawCount", 1).coerceAtLeast(1),
+            effect = SpecialEffect.entries.firstOrNull { it.name == obj.optString("effect") } ?: SpecialEffect.NONE
         )
     }
 }
@@ -116,6 +198,7 @@ data class HouseRules(
     val pickTwoDefendPickTwo: Boolean = true,
     val pickThreeDefendPickThree: Boolean = true,
     val allowStackingAcrossAttacks: Boolean = false,
+    val penaltyRuleMode: PenaltyRuleMode = PenaltyRuleMode.CANCEL_ON_DEFENSE,
     val specialCardsCanFinish: Boolean = true,
     val starEightSuspendsTwo: Boolean = false,
     val holdOnPlaysAgain: Boolean = true,
@@ -127,6 +210,7 @@ data class HouseRules(
         put("pickTwoDefendPickTwo", pickTwoDefendPickTwo)
         put("pickThreeDefendPickThree", pickThreeDefendPickThree)
         put("allowStackingAcrossAttacks", allowStackingAcrossAttacks)
+        put("penaltyRuleMode", penaltyRuleMode.name)
         put("specialCardsCanFinish", specialCardsCanFinish)
         put("starEightSuspendsTwo", starEightSuspendsTwo)
         put("holdOnPlaysAgain", holdOnPlaysAgain)
@@ -140,6 +224,7 @@ data class HouseRules(
             pickTwoDefendPickTwo = obj.optBoolean("pickTwoDefendPickTwo", true),
             pickThreeDefendPickThree = obj.optBoolean("pickThreeDefendPickThree", true),
             allowStackingAcrossAttacks = obj.optBoolean("allowStackingAcrossAttacks", false),
+            penaltyRuleMode = PenaltyRuleMode.fromName(obj.optString("penaltyRuleMode")),
             specialCardsCanFinish = obj.optBoolean("specialCardsCanFinish", true),
             starEightSuspendsTwo = obj.optBoolean("starEightSuspendsTwo", false),
             holdOnPlaysAgain = obj.optBoolean("holdOnPlaysAgain", true),
@@ -276,7 +361,11 @@ data class GameState(
     val isTournamentElimination: Boolean = false,
     val eliminatedPlayerName: String? = null,
     val tournamentChampionId: String? = null,
-    val eventSequence: Long = 0L
+    val eventSequence: Long = 0L,
+    val lastVoiceEvent: VoiceEvent? = null,
+    val matchStartTimeMs: Long = System.currentTimeMillis(),
+    val matchDurationMs: Long = 0L,
+    val isDrawResult: Boolean = false
 ) {
     val currentPlayer: PlayerState get() = players[currentPlayerIndex.coerceIn(0, players.lastIndex)]
     val topCard: WhotCard? get() = discardPile.lastOrNull()
@@ -302,6 +391,10 @@ data class GameState(
         put("roundNumber", roundNumber)
         put("turnNumber", turnNumber)
         put("eventSequence", eventSequence)
+        put("matchStartTimeMs", matchStartTimeMs)
+        put("matchDurationMs", matchDurationMs)
+        put("isDrawResult", isDrawResult)
+        lastVoiceEvent?.let { put("lastVoiceEvent", it.toJson()) }
         val banner = lastActionBanner
         if (banner != null) {
             put("banner", JSONObject().apply {
@@ -355,6 +448,7 @@ data class GameState(
                 )
             }
             val moveEvent = obj.optJSONObject("lastMoveEvent")?.let { CardPlayEvent.fromJson(it) }
+            val voiceEvent = obj.optJSONObject("lastVoiceEvent")?.let { VoiceEvent.fromJson(it) }
             val logArr = obj.optJSONArray("recentMoveLog") ?: JSONArray()
             val logs = buildList {
                 for (i in 0 until logArr.length()) add(logArr.getString(i))
@@ -381,7 +475,11 @@ data class GameState(
                 lastActionBanner = banner,
                 lastMoveEvent = moveEvent,
                 recentMoveLog = logs,
-                eventSequence = obj.optLong("eventSequence", 0L)
+                eventSequence = obj.optLong("eventSequence", 0L),
+                lastVoiceEvent = voiceEvent,
+                matchStartTimeMs = obj.optLong("matchStartTimeMs", System.currentTimeMillis()),
+                matchDurationMs = obj.optLong("matchDurationMs", 0L),
+                isDrawResult = obj.optBoolean("isDrawResult", false)
             )
         }
     }
@@ -392,7 +490,8 @@ sealed interface MoveResult {
         val state: GameState,
         val effectTriggered: SpecialEffect = SpecialEffect.NONE,
         val cardsDrawnCount: Int = 0,
-        val soundHint: SoundHint = SoundHint.CARD_PLAY
+        val soundHint: SoundHint = SoundHint.CARD_PLAY,
+        val wasPenaltyCancelled: Boolean = false
     ) : MoveResult
 
     data class Invalid(val reason: String) : MoveResult
@@ -404,11 +503,13 @@ enum class SoundHint {
     CARD_DRAW,
     HOLD_ON,
     ATTACK,
+    DEFENSE_CANCEL,
     SUSPENSION,
     GENERAL_MARKET,
     WHOT_CALL,
     ANNOUNCEMENT,
     PENALTY,
     VICTORY,
-    DEFEAT
+    DEFEAT,
+    DRAW
 }

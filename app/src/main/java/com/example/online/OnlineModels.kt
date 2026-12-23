@@ -110,10 +110,12 @@ data class OnlinePlayerSummary(
 @IgnoreExtraProperties
 data class OnlineRoom(
     @DocumentId val id: String = "",
-    val roomName: String = "Online Table",
+    val roomName: String = "Online Whot Room",
     val roomCode: String = "",
     val hostId: String = "",
     val hostName: String = "",
+    val hostUserId: String = hostId,
+    val hostUsername: String = hostName,
     val status: String = "WAITING", // WAITING, PLAYING, ROUND_OVER, CLOSED
     @get:PropertyName("isPublic") @PropertyName("isPublic") val isPublic: Boolean = true,
     @get:PropertyName("isRanked") @PropertyName("isRanked") val isRanked: Boolean = true,
@@ -128,20 +130,34 @@ data class OnlineRoom(
     val marketCount: Int = 54,
     val pendingPickCount: Int = 0,
     val pendingAttackType: String = "NONE",
+    val penaltyRuleMode: String = "CANCEL_ON_DEFENSE",
     val winnerId: String? = null,
     val roundNumber: Int = 1,
     val eventSequence: Long = 0L,
     val bannerTitle: String = "",
     val bannerSubtitle: String = "",
+    val bannerEffect: String = "NONE",
     val lastMoverId: String? = null,
     val lastMovedCardShape: String? = null,
     val lastMovedCardNumber: Int? = null,
+    val lastMoveIsDraw: Boolean = false,
+    val lastMoveDrawCount: Int = 1,
+    val voiceEventId: String? = null,
+    val voiceEventType: String? = null,
+    val voiceEventPhrase: String? = null,
+    val voiceEventActor: String? = null,
+    val voiceEventDetail: String? = null,
+    val voiceEventTimeMs: Long = 0L,
+    val matchStartTimeMs: Long = 0L,
+    val matchDurationMs: Long = 0L,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
     val requiresPassword: Boolean get() = !passwordHash.isNullOrEmpty()
     val remainingSlots: Int get() = (maxPlayers - playersData.size).coerceAtLeast(0)
     val isFull: Boolean get() = playersData.size >= maxPlayers
+    val resolvedHostUsername: String get() = hostUsername.ifBlank { hostName.ifBlank { "Host" } }
+    val resolvedHostUserId: String get() = hostUserId.ifBlank { hostId }
 
     companion object {
         @Suppress("UNCHECKED_CAST")
@@ -150,12 +166,18 @@ data class OnlineRoom(
             val members = rawMembers.mapNotNull { it as? String }
             val rawPlayers = data["playersData"] as? List<*> ?: emptyList<Any>()
             val players = rawPlayers.mapNotNull { OnlinePlayerSummary.fromAny(it) }
+            val hostId = (data["hostUserId"] as? String)?.takeIf { it.isNotBlank() }
+                ?: data["hostId"] as? String ?: ""
+            val hostName = (data["hostUsername"] as? String)?.takeIf { it.isNotBlank() }
+                ?: data["hostName"] as? String ?: "Host"
             return OnlineRoom(
                 id = docId,
-                roomName = data["roomName"] as? String ?: "Online Table",
+                roomName = (data["roomName"] as? String)?.takeIf { it.isNotBlank() } ?: "Online Whot Room",
                 roomCode = data["roomCode"] as? String ?: "",
-                hostId = data["hostId"] as? String ?: "",
-                hostName = data["hostName"] as? String ?: "Host",
+                hostId = hostId,
+                hostName = hostName,
+                hostUserId = hostId,
+                hostUsername = hostName,
                 status = data["status"] as? String ?: "WAITING",
                 isPublic = data["isPublic"] as? Boolean ?: true,
                 isRanked = data["isRanked"] as? Boolean ?: true,
@@ -170,14 +192,26 @@ data class OnlineRoom(
                 marketCount = (data["marketCount"] as? Number)?.toInt() ?: 0,
                 pendingPickCount = (data["pendingPickCount"] as? Number)?.toInt() ?: 0,
                 pendingAttackType = data["pendingAttackType"] as? String ?: "NONE",
+                penaltyRuleMode = data["penaltyRuleMode"] as? String ?: "CANCEL_ON_DEFENSE",
                 winnerId = (data["winnerId"] as? String)?.takeIf { it.isNotEmpty() },
                 roundNumber = (data["roundNumber"] as? Number)?.toInt() ?: 1,
                 eventSequence = (data["eventSequence"] as? Number)?.toLong() ?: 0L,
                 bannerTitle = data["bannerTitle"] as? String ?: "",
                 bannerSubtitle = data["bannerSubtitle"] as? String ?: "",
+                bannerEffect = data["bannerEffect"] as? String ?: "NONE",
                 lastMoverId = (data["lastMoverId"] as? String)?.takeIf { it.isNotEmpty() },
                 lastMovedCardShape = (data["lastMovedCardShape"] as? String)?.takeIf { it.isNotEmpty() },
                 lastMovedCardNumber = (data["lastMovedCardNumber"] as? Number)?.toInt(),
+                lastMoveIsDraw = data["lastMoveIsDraw"] as? Boolean ?: false,
+                lastMoveDrawCount = (data["lastMoveDrawCount"] as? Number)?.toInt() ?: 1,
+                voiceEventId = (data["voiceEventId"] as? String)?.takeIf { it.isNotEmpty() },
+                voiceEventType = (data["voiceEventType"] as? String)?.takeIf { it.isNotEmpty() },
+                voiceEventPhrase = (data["voiceEventPhrase"] as? String)?.takeIf { it.isNotEmpty() },
+                voiceEventActor = (data["voiceEventActor"] as? String)?.takeIf { it.isNotEmpty() },
+                voiceEventDetail = (data["voiceEventDetail"] as? String)?.takeIf { it.isNotEmpty() },
+                voiceEventTimeMs = (data["voiceEventTimeMs"] as? Number)?.toLong() ?: 0L,
+                matchStartTimeMs = (data["matchStartTimeMs"] as? Number)?.toLong() ?: 0L,
+                matchDurationMs = (data["matchDurationMs"] as? Number)?.toLong() ?: 0L,
                 createdAt = data["createdAt"] as? Timestamp,
                 updatedAt = data["updatedAt"] as? Timestamp
             )

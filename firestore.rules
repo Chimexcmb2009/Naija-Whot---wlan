@@ -43,36 +43,26 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidOnlineRoom(data) {
+    function isValidRoomCore(data) {
       return data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 40 &&
              data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 10 &&
              data.hostId is string && data.hostId.size() <= 128 &&
-             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24 &&
              data.status in ['WAITING', 'PLAYING', 'ROUND_OVER', 'CLOSED'] &&
              data.isPublic is bool &&
              data.isRanked is bool &&
-             (!('passwordHash' in data) || data.passwordHash == null || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
              data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 5 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 5 &&
-             data.memberUids[0] is string &&
-             (!('playersData' in data) || (data.playersData is list && data.playersData.size() <= 5)) &&
-             (!('activeShape' in data) || (data.activeShape is string && data.activeShape.size() <= 16)) &&
-             (!('topCardShape' in data) || (data.topCardShape is string && data.topCardShape.size() <= 16)) &&
-             (!('topCardNumber' in data) || (data.topCardNumber is int && data.topCardNumber >= 0 && data.topCardNumber <= 20)) &&
-             (!('currentPlayerIndex' in data) || (data.currentPlayerIndex is int && data.currentPlayerIndex >= 0 && data.currentPlayerIndex <= 4)) &&
-             (!('marketCount' in data) || (data.marketCount is int && data.marketCount >= 0 && data.marketCount <= 54)) &&
-             (!('pendingPickCount' in data) || (data.pendingPickCount is int && data.pendingPickCount >= 0 && data.pendingPickCount <= 40)) &&
-             (!('pendingAttackType' in data) || (data.pendingAttackType is string && data.pendingAttackType.size() <= 24)) &&
-             (!('winnerId' in data) || data.winnerId == null || (data.winnerId is string && data.winnerId.size() <= 128)) &&
-             (!('roundNumber' in data) || (data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 999)) &&
-             (!('eventSequence' in data) || (data.eventSequence is int && data.eventSequence >= 0)) &&
-             (!('bannerTitle' in data) || (data.bannerTitle is string && data.bannerTitle.size() <= 60)) &&
-             (!('bannerSubtitle' in data) || (data.bannerSubtitle is string && data.bannerSubtitle.size() <= 120)) &&
-             (!('lastMoverId' in data) || data.lastMoverId == null || (data.lastMoverId is string && data.lastMoverId.size() <= 128)) &&
-             (!('lastMovedCardShape' in data) || data.lastMovedCardShape == null || (data.lastMovedCardShape is string && data.lastMovedCardShape.size() <= 16)) &&
-             (!('lastMovedCardNumber' in data) || data.lastMovedCardNumber == null || (data.lastMovedCardNumber is int && data.lastMovedCardNumber >= 0 && data.lastMovedCardNumber <= 20)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomFields(data) {
+      return (!('penaltyRuleMode' in data) || data.penaltyRuleMode in ['CANCEL_ON_DEFENSE', 'STACK_PENALTIES']) &&
+             (!('lastMoveDrawCount' in data) || (data.lastMoveDrawCount is int && data.lastMoveDrawCount >= 0 && data.lastMoveDrawCount <= 10)) &&
+             (!('hostUsername' in data) || (data.hostUsername is string && data.hostUsername.size() >= 1 && data.hostUsername.size() <= 24)) &&
+             (!('voiceEventPhrase' in data) || data.voiceEventPhrase == null || (data.voiceEventPhrase is string && data.voiceEventPhrase.size() <= 120)) &&
+             (!('pendingPickCount' in data) || (data.pendingPickCount is int && data.pendingPickCount >= 0 && data.pendingPickCount <= 40)) &&
+             (!('marketCount' in data) || (data.marketCount is int && data.marketCount >= 0 && data.marketCount <= 54));
     }
 
     function isValidPlayerHand(data) {
@@ -127,14 +117,17 @@ service cloud.firestore {
                        incoming().status == 'WAITING' &&
                        incoming().keys().hasAll(['roomName', 'roomCode', 'hostId', 'hostName', 'status', 'isPublic', 'isRanked', 'maxPlayers', 'memberUids', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'roomName', 'roomCode', 'hostId', 'hostName', 'status', 'isPublic', 'isRanked',
+                         'roomName', 'roomCode', 'hostId', 'hostName', 'hostUserId', 'hostUsername', 'status', 'isPublic', 'isRanked',
                          'passwordHash', 'maxPlayers', 'memberUids', 'playersData', 'activeShape',
                          'topCardShape', 'topCardNumber', 'currentPlayerIndex', 'marketCount',
-                         'pendingPickCount', 'pendingAttackType', 'winnerId', 'roundNumber',
-                         'eventSequence', 'bannerTitle', 'bannerSubtitle', 'lastMoverId',
-                         'lastMovedCardShape', 'lastMovedCardNumber', 'createdAt', 'updatedAt'
+                         'pendingPickCount', 'pendingAttackType', 'penaltyRuleMode', 'winnerId', 'roundNumber',
+                         'eventSequence', 'bannerTitle', 'bannerSubtitle', 'bannerEffect', 'lastMoverId',
+                         'lastMovedCardShape', 'lastMovedCardNumber', 'lastMoveIsDraw', 'lastMoveDrawCount',
+                         'voiceEventId', 'voiceEventType', 'voiceEventPhrase', 'voiceEventActor', 'voiceEventDetail', 'voiceEventTimeMs',
+                         'matchStartTimeMs', 'matchDurationMs', 'createdAt', 'updatedAt'
                        ]) &&
-                       isValidOnlineRoom(incoming());
+                       isValidRoomCore(incoming()) &&
+                       isValidRoomFields(incoming());
 
       // Action-based update branches with terminal state locking (CLOSED cannot be reopened).
       allow update: if isSignedIn() &&
@@ -143,23 +136,30 @@ service cloud.firestore {
                        incoming().hostId == existing().hostId &&
                        incoming().roomCode == existing().roomCode &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidOnlineRoom(incoming()) && (
+                       isValidRoomCore(incoming()) &&
+                       isValidRoomFields(incoming()) && (
                          // Action 1: Join a WAITING room (adds caller to memberUids & playersData)
                          (
                            existing().status == 'WAITING' &&
                            incoming().status == 'WAITING' &&
                            incoming().memberUids.size() <= existing().maxPlayers &&
                            request.auth.uid in incoming().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playersData', 'bannerTitle', 'bannerSubtitle', 'eventSequence', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'playersData', 'bannerTitle', 'bannerSubtitle', 'bannerEffect',
+                             'voiceEventId', 'voiceEventType', 'voiceEventPhrase', 'voiceEventActor', 'voiceEventDetail', 'voiceEventTimeMs',
+                             'eventSequence', 'updatedAt'
+                           ])
                          ) ||
                          // Action 2: Host manages room (start game, AI fill, close room)
                          (
                            request.auth.uid == existing().hostId &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status', 'memberUids', 'playersData', 'activeShape', 'topCardShape', 'topCardNumber',
-                             'currentPlayerIndex', 'marketCount', 'pendingPickCount', 'pendingAttackType',
-                             'winnerId', 'roundNumber', 'eventSequence', 'bannerTitle', 'bannerSubtitle',
-                             'lastMoverId', 'lastMovedCardShape', 'lastMovedCardNumber', 'updatedAt'
+                             'status', 'hostUserId', 'hostUsername', 'memberUids', 'playersData', 'activeShape', 'topCardShape', 'topCardNumber',
+                             'currentPlayerIndex', 'marketCount', 'pendingPickCount', 'pendingAttackType', 'penaltyRuleMode',
+                             'winnerId', 'roundNumber', 'eventSequence', 'bannerTitle', 'bannerSubtitle', 'bannerEffect',
+                             'lastMoverId', 'lastMovedCardShape', 'lastMovedCardNumber', 'lastMoveIsDraw', 'lastMoveDrawCount',
+                             'voiceEventId', 'voiceEventType', 'voiceEventPhrase', 'voiceEventActor', 'voiceEventDetail', 'voiceEventTimeMs',
+                             'matchStartTimeMs', 'matchDurationMs', 'updatedAt'
                            ])
                          ) ||
                          // Action 3: Active room member executes a move / turn update
@@ -169,8 +169,10 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'playersData', 'activeShape', 'topCardShape', 'topCardNumber',
                              'currentPlayerIndex', 'marketCount', 'pendingPickCount', 'pendingAttackType',
-                             'winnerId', 'eventSequence', 'bannerTitle', 'bannerSubtitle',
-                             'lastMoverId', 'lastMovedCardShape', 'lastMovedCardNumber', 'updatedAt'
+                             'penaltyRuleMode', 'winnerId', 'eventSequence', 'bannerTitle', 'bannerSubtitle', 'bannerEffect',
+                             'lastMoverId', 'lastMovedCardShape', 'lastMovedCardNumber', 'lastMoveIsDraw', 'lastMoveDrawCount',
+                             'voiceEventId', 'voiceEventType', 'voiceEventPhrase', 'voiceEventActor', 'voiceEventDetail', 'voiceEventTimeMs',
+                             'matchDurationMs', 'updatedAt'
                            ])
                          )
                        );

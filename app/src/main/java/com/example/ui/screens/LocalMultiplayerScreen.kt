@@ -77,6 +77,7 @@ import com.example.game.HouseRules
 import com.example.network.DiscoveredRoom
 import com.example.network.LanConnectionState
 import com.example.network.LobbyNotification
+import com.example.ui.components.CopyrightWatermark
 import com.example.ui.components.GoldLuxuryButton
 import com.example.ui.components.PlayerAvatarView
 import com.example.ui.components.RankBadgeView
@@ -114,7 +115,8 @@ fun LocalMultiplayerScreen(
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Create, 1 = Join
-    var roomName by remember { mutableStateOf("${profile.nickname}'s Table") }
+    var roomName by remember { mutableStateOf("") }
+    var roomNameError by remember { mutableStateOf(false) }
     var maxPlayers by remember { mutableIntStateOf(4) }
     var isPublicRoom by remember { mutableStateOf(true) }
     var roomPassword by remember { mutableStateOf("") }
@@ -282,6 +284,7 @@ fun LocalMultiplayerScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                Column {
                                     Text(
                                         text = lanState.roomName,
                                         fontFamily = CinzelFamily,
@@ -289,6 +292,13 @@ fun LocalMultiplayerScreen(
                                         fontSize = 17.sp,
                                         color = BrightGold
                                     )
+                                    Text(
+                                        text = "Host: ${lanState.hostUsername.ifBlank { profile.nickname }}",
+                                        color = WarmCream.copy(alpha = 0.78f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = if (lanState.isFull) SuccessJade.copy(alpha = 0.25f) else RoyalMaroon
@@ -414,11 +424,17 @@ fun LocalMultiplayerScreen(
                         ) {
                             Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = "JOINED: ${lanState.roomName}",
+                                    text = lanState.roomName,
                                     fontFamily = CinzelFamily,
                                     fontWeight = FontWeight.Bold,
                                     color = BrightGold,
                                     fontSize = 17.sp
+                                )
+                                Text(
+                                    text = "Host: ${lanState.hostUsername.ifBlank { "Host" }}",
+                                    color = WarmCream.copy(alpha = 0.8f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = "${lanState.players.size}/${lanState.maxPlayers} players • Waiting for host to start",
@@ -504,8 +520,16 @@ fun LocalMultiplayerScreen(
                                     Spacer(Modifier.height(6.dp))
                                     OutlinedTextField(
                                         value = roomName,
-                                        onValueChange = { roomName = it.take(26) },
+                                        onValueChange = {
+                                            roomName = it.take(26)
+                                            roomNameError = false
+                                        },
                                         singleLine = true,
+                                        isError = roomNameError,
+                                        placeholder = { Text("e.g. Lagos Friday Table", color = WarmCream.copy(alpha = 0.45f)) },
+                                        supportingText = if (roomNameError) {
+                                            { Text("Please enter a room name", color = AlertRed, fontSize = 11.sp) }
+                                        } else null,
                                         modifier = Modifier.fillMaxWidth().testTag("input_room_name"),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = BrightGold,
@@ -513,6 +537,12 @@ fun LocalMultiplayerScreen(
                                             focusedTextColor = WarmCream,
                                             unfocusedTextColor = WarmCream
                                         )
+                                    )
+                                    Text(
+                                        text = "Host: ${profile.nickname}",
+                                        color = WarmCream.copy(alpha = 0.65f),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
                                     )
                                     Spacer(Modifier.height(12.dp))
                                     Text("Max Players (2–5)", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -582,7 +612,12 @@ fun LocalMultiplayerScreen(
                                         icon = Icons.Default.WifiTethering,
                                         testTag = "btn_create_lan_room",
                                         onClick = {
-                                            onHostRoom(roomName, maxPlayers, isPublicRoom, roomPassword, aiDifficulty, houseRules)
+                                            val cleanName = roomName.trim()
+                                            if (cleanName.isEmpty()) {
+                                                roomNameError = true
+                                            } else {
+                                                onHostRoom(cleanName, maxPlayers, isPublicRoom, roomPassword, aiDifficulty, houseRules)
+                                            }
                                         }
                                     )
                                 }
@@ -656,7 +691,7 @@ fun LocalMultiplayerScreen(
                                                                 Icon(Icons.Default.Lock, contentDescription = "Locked", tint = BrightGold, modifier = Modifier.size(14.dp))
                                                             }
                                                         }
-                                                        Text("${room.hostName} • ${room.hostIp}", color = SuccessJade, fontSize = 11.sp)
+                                                        Text("Host: ${room.hostUsername.ifBlank { room.hostName }} • ${room.hostIp}", color = SuccessJade, fontSize = 11.sp)
                                                     }
                                                     Text("${room.playerCount}/${room.maxPlayers}", color = BrightGold, fontWeight = FontWeight.Bold)
                                                 }
@@ -706,6 +741,9 @@ fun LocalMultiplayerScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(18.dp))
+                CopyrightWatermark(modifier = Modifier.align(Alignment.CenterHorizontally))
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

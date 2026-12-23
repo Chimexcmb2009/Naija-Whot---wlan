@@ -20,7 +20,9 @@ object LanConstants {
 data class DiscoveredRoom(
     val roomId: String,
     val roomName: String,
-    val hostName: String,
+    val hostUserId: String = "",
+    val hostUsername: String = "Host",
+    val hostName: String = hostUsername,
     val hostIp: String,
     val port: Int,
     val playerCount: Int,
@@ -89,6 +91,8 @@ sealed interface LanConnectionState {
     data class Hosting(
         val roomId: String,
         val roomName: String,
+        val hostUserId: String = "",
+        val hostUsername: String = "Host",
         val hostIp: String,
         val maxPlayers: Int,
         val isPublic: Boolean,
@@ -105,7 +109,10 @@ sealed interface LanConnectionState {
     data class Discovering(val rooms: List<DiscoveredRoom>) : LanConnectionState
     data class Connecting(val hostIp: String) : LanConnectionState
     data class JoinedLobby(
+        val roomId: String = "",
         val roomName: String,
+        val hostUserId: String = "",
+        val hostUsername: String = "Host",
         val hostIp: String,
         val localPlayerId: String,
         val maxPlayers: Int,
@@ -124,6 +131,7 @@ object LanProtocol {
     const val TYPE_JOIN_ACK = "JOIN_ACK"
     const val TYPE_LOBBY_UPDATE = "LOBBY_UPDATE"
     const val TYPE_STATE_UPDATE = "STATE_UPDATE"
+    const val TYPE_VOICE_EVENT = "VOICE_EVENT"
     const val TYPE_PLAY_CARD = "PLAY_CARD"
     const val TYPE_CHOOSE_WHOT_SHAPE = "CHOOSE_WHOT_SHAPE"
     const val TYPE_DRAW_MARKET = "DRAW_MARKET"
@@ -136,7 +144,8 @@ object LanProtocol {
     fun encodeDiscoveryBeacon(
         roomId: String,
         roomName: String,
-        hostName: String,
+        hostUserId: String = "",
+        hostUsername: String,
         port: Int,
         playerCount: Int,
         maxPlayers: Int,
@@ -146,7 +155,9 @@ object LanProtocol {
         put("magic", LanConstants.DISCOVERY_MAGIC)
         put("roomId", roomId)
         put("roomName", roomName)
-        put("hostName", hostName)
+        put("hostUserId", hostUserId)
+        put("hostUsername", hostUsername)
+        put("hostName", hostUsername)
         put("port", port)
         put("playerCount", playerCount)
         put("maxPlayers", maxPlayers)
@@ -157,10 +168,13 @@ object LanProtocol {
     fun decodeDiscoveryBeacon(raw: String, senderIp: String): DiscoveredRoom? = try {
         val obj = JSONObject(raw)
         if (obj.optString("magic") != LanConstants.DISCOVERY_MAGIC) return null
+        val hostUser = obj.optString("hostUsername").ifBlank { obj.optString("hostName", "Host") }
         DiscoveredRoom(
             roomId = obj.getString("roomId"),
-            roomName = obj.optString("roomName", "Whot Table"),
-            hostName = obj.optString("hostName", "Host"),
+            roomName = obj.optString("roomName", "Whot Table").ifBlank { "Whot Table" },
+            hostUserId = obj.optString("hostUserId", ""),
+            hostUsername = hostUser,
+            hostName = hostUser,
             hostIp = senderIp,
             port = obj.optInt("port", LanConstants.TCP_PORT),
             playerCount = obj.optInt("playerCount", 1),
@@ -173,7 +187,10 @@ object LanProtocol {
     }
 
     fun encodeLobbyUpdate(
+        roomId: String = "",
         roomName: String,
+        hostUserId: String = "",
+        hostUsername: String = "Host",
         maxPlayers: Int,
         players: List<LobbyPlayer>,
         houseRules: HouseRules,
@@ -181,7 +198,10 @@ object LanProtocol {
         eventMessage: String? = null
     ): String = JSONObject().apply {
         put("type", TYPE_LOBBY_UPDATE)
+        put("roomId", roomId)
         put("roomName", roomName)
+        put("hostUserId", hostUserId)
+        put("hostUsername", hostUsername)
         put("maxPlayers", maxPlayers)
         put("isMatchActive", isMatchActive)
         put("houseRules", houseRules.toJson())
@@ -189,6 +209,11 @@ object LanProtocol {
         val arr = JSONArray()
         players.forEach { arr.put(it.toJson()) }
         put("players", arr)
+    }.toString()
+
+    fun encodeVoiceEvent(event: com.example.game.VoiceEvent): String = JSONObject().apply {
+        put("type", TYPE_VOICE_EVENT)
+        put("voiceEvent", event.toJson())
     }.toString()
 
     fun decodeLobbyPlayers(obj: JSONObject): List<LobbyPlayer> {

@@ -57,6 +57,10 @@ class WhotSoundEngine(private val context: Context) {
                 playToneSequence(listOf(220.0 to 90, 165.0 to 130), 0.42f)
                 vibrate(55L)
             }
+            SoundHint.DEFENSE_CANCEL -> {
+                playToneSequence(listOf(440.0 to 60, 587.33 to 70, 783.99 to 110), 0.36f)
+                vibrate(35L)
+            }
             SoundHint.SUSPENSION -> {
                 playToneSequence(listOf(392.0 to 90, 293.66 to 120), 0.35f)
                 vibrate(40L)
@@ -87,6 +91,10 @@ class WhotSoundEngine(private val context: Context) {
             SoundHint.DEFEAT -> {
                 playToneSequence(listOf(329.63 to 130, 261.63 to 150, 220.0 to 210), 0.35f)
                 vibrate(60L)
+            }
+            SoundHint.DRAW -> {
+                playToneSequence(listOf(392.0 to 110, 440.0 to 110, 392.0 to 160), 0.34f)
+                vibrate(45L)
             }
         }
     }

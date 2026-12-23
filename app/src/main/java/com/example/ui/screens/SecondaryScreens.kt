@@ -62,7 +62,9 @@ import com.example.data.PlayerProfileEntity
 import com.example.data.TableTheme
 import com.example.game.AiDifficulty
 import com.example.game.HouseRules
+import com.example.game.PenaltyRuleMode
 import com.example.game.WhotShape
+import com.example.ui.components.CopyrightWatermark
 import com.example.ui.components.GoldLuxuryButton
 import com.example.ui.components.WhotCardBackView
 import com.example.ui.components.WhotSuitCanvas
@@ -112,7 +114,9 @@ private fun ScreenShell(title: String, subtitle: String, onBack: () -> Unit, con
                 }
                 Spacer(Modifier.height(14.dp))
                 content()
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
+                CopyrightWatermark(modifier = Modifier.align(Alignment.CenterHorizontally))
+                Spacer(Modifier.height(10.dp))
             }
         }
     }
@@ -180,13 +184,45 @@ fun HouseRulesEditorCard(rules: HouseRules, onUpdate: (HouseRules) -> Unit) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text("House Rules", fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 15.sp)
             Spacer(Modifier.height(8.dp))
-            RuleToggle("Pick Two defends Pick Two", "Stack +2 attacks onto the next player", rules.pickTwoDefendPickTwo) {
+            Text("Pick Two / Pick Three Defense Rule", color = WarmCream, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PenaltyRuleMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = rules.penaltyRuleMode == mode,
+                        onClick = { onUpdate(rules.copy(penaltyRuleMode = mode)) },
+                        label = {
+                            Text(
+                                text = if (mode == PenaltyRuleMode.CANCEL_ON_DEFENSE) "Cancel (Default)" else "Stack (Classic)",
+                                fontSize = 11.sp
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AntiqueGold,
+                            selectedLabelColor = ObsidianEmerald
+                        ),
+                        modifier = Modifier.testTag("rule_penalty_${mode.name.lowercase()}")
+                    )
+                }
+            }
+            Text(
+                text = if (rules.penaltyRuleMode == PenaltyRuleMode.CANCEL_ON_DEFENSE) {
+                    "Modern rule: defending cancels the penalty completely (next player picks 0)."
+                } else {
+                    "Classic rule: defending passes and accumulates the penalty onto the next player."
+                },
+                color = WarmCream.copy(alpha = 0.72f),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+            )
+            val actionVerb = if (rules.penaltyRuleMode == PenaltyRuleMode.CANCEL_ON_DEFENSE) "Cancel" else "Stack"
+            RuleToggle("Pick Two defends Pick Two", "$actionVerb +2 attacks with another 2", rules.pickTwoDefendPickTwo) {
                 onUpdate(rules.copy(pickTwoDefendPickTwo = it))
             }
-            RuleToggle("Pick Three defends Pick Three", "Stack +3 attacks onto the next player", rules.pickThreeDefendPickThree) {
+            RuleToggle("Pick Three defends Pick Three", "$actionVerb +3 attacks with another 5", rules.pickThreeDefendPickThree) {
                 onUpdate(rules.copy(pickThreeDefendPickThree = it))
             }
-            RuleToggle("Cross-stack Pick 2 & Pick 3", "Defend +2 with +3 and vice versa", rules.allowStackingAcrossAttacks) {
+            RuleToggle("Cross-defend Pick 2 & Pick 3", "Defend +2 with +3 (5) and vice versa", rules.allowStackingAcrossAttacks) {
                 onUpdate(rules.copy(allowStackingAcrossAttacks = it))
             }
             RuleToggle("Special cards can finish game", "Allow winning on 1, 2, 5, 8, 14, or 20", rules.specialCardsCanFinish) {
@@ -264,8 +300,8 @@ fun HowToPlayScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         val specials = listOf(
             "1 — Hold On" to "Play again immediately (or skip next player under house rules).",
-            "2 — Pick Two" to "Next player draws 2 cards unless they defend with another 2!",
-            "5 — Pick Three" to "Next player draws 3 cards unless they defend with another 5!",
+            "2 — Pick Two" to "Next player draws 2 unless they defend with another 2 — defending cancels the penalty completely by default!",
+            "5 — Pick Three" to "Next player draws 3 unless they defend with another 5 — defending cancels the penalty completely by default!",
             "8 — Suspension" to "Next player loses their turn (Star 8 can skip 2 players).",
             "14 — General Market" to "Every other player draws 1 card while you play again!",
             "20 — Whot! (Wild)" to "Play on any card and demand the next active shape."
@@ -464,5 +500,21 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(12.dp))
         HouseRulesEditorCard(rules = preferences.houseRules, onUpdate = onUpdateHouseRules)
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceEmerald,
+            border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth().testTag("settings_about_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("About", fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, color = BrightGold, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+                Text("Naija Whot Unleashed", color = WarmCream, fontFamily = OutfitFamily, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Version 1.0 • Authentic Nigerian Card Game", color = WarmCream.copy(alpha = 0.72f), fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                Text("© @ChimexCMB", color = BrightGold, fontFamily = OutfitFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            }
+        }
     }
 }

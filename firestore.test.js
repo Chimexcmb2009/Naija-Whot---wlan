@@ -192,11 +192,40 @@ test('online_rooms create, join, move, and terminal CLOSED lock', async () => {
       activeShape: 'TRIANGLE',
       pendingPickCount: 2,
       pendingAttackType: 'PICK_TWO',
+      penaltyRuleMode: 'CANCEL_ON_DEFENSE',
       currentPlayerIndex: 0,
       lastMoverId: 'guest1',
       lastMovedCardShape: 'TRIANGLE',
       lastMovedCardNumber: 2,
+      lastMoveIsDraw: false,
+      lastMoveDrawCount: 0,
+      bannerEffect: 'PICK_TWO',
+      voiceEventId: 'ev_guest_pick2_1',
+      voiceEventType: 'SPECIAL_CARD',
+      voiceEventPhrase: 'Pick two!',
+      voiceEventActor: 'Chinedu',
+      voiceEventDetail: 'PICK_TWO',
+      voiceEventTimeMs: Date.now(),
       eventSequence: 4,
+      updatedAt: new Date()
+    })
+  );
+
+  // Verify hostUserId/hostUsername separation and rejection of invalid penaltyRuleMode
+  await assertSucceeds(
+    roomRefHost.update({
+      hostUserId: 'host1',
+      hostUsername: 'HostKing',
+      matchStartTimeMs: Date.now() - 5000,
+      matchDurationMs: 5000,
+      eventSequence: 5,
+      updatedAt: new Date()
+    })
+  );
+  await assertFails(
+    roomRefHost.update({
+      penaltyRuleMode: 'INVALID_MODE',
+      eventSequence: 6,
       updatedAt: new Date()
     })
   );

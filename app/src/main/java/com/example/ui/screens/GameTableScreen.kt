@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +15,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,8 +49,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +99,7 @@ import com.example.game.PlayerState
 import com.example.game.SpecialEffect
 import com.example.game.WhotEngine
 import com.example.game.WhotShape
+import com.example.ui.components.CopyrightWatermark
 import com.example.ui.components.GoldLuxuryButton
 import com.example.ui.components.LockOrientationEffect
 import com.example.ui.components.MiniatureCardBackFan
@@ -103,6 +109,7 @@ import com.example.ui.components.VictoryConfettiOverlay
 import com.example.ui.components.WhotCardBackView
 import com.example.ui.components.WhotCardView
 import com.example.ui.components.WhotSuitCanvas
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.BrightGold
@@ -159,9 +166,12 @@ fun GameTableScreen(
     onAnnounce: (AnnouncementType) -> Unit,
     onToggleMute: () -> Unit,
     onRematch: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    onReturnToLobby: () -> Unit = onExit,
+    onViewStats: () -> Unit = {}
 ) {
     LockOrientationEffect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+    val reducedMotion = rememberReducedMotion()
 
     var showExitConfirm by remember { mutableStateOf(false) }
     BackHandler { showExitConfirm = true }
@@ -172,22 +182,61 @@ fun GameTableScreen(
     val isMyTurn = state.phase == GamePhase.PLAYING && state.currentPlayer.id == localPlayer.id
     val needsWhotShape = state.phase == GamePhase.AWAITING_WHOT_SHAPE && state.pendingWhotPlayerId == localPlayer.id
 
-    // --- Flying card animation state (350-650ms realistic arc) ---
+    // --- Realistic flying card & staggered multi-card draw animations ---
+    val drawFlightAnimatables = remember { List(5) { Animatable(1f) } }
     val flightProgress = remember { Animatable(1f) }
     var activeFlight by remember { mutableStateOf<CardPlayEvent?>(null) }
+    var lastMoverHighlightId by remember { mutableStateOf<String?>(null) }
     var lastAnimSeq by remember { mutableLongStateOf(-1L) }
 
-    LaunchedEffect(state.lastMoveEvent?.sequence) {
+    LaunchedEffect(state.lastMoveEvent?.sequence, reducedMotion) {
         val ev = state.lastMoveEvent ?: return@LaunchedEffect
         if (ev.sequence != lastAnimSeq && ev.sequence > 0L) {
             lastAnimSeq = ev.sequence
-            activeFlight = ev
-            flightProgress.snapTo(0f)
-            flightProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
-            )
-            activeFlight = null
+            lastMoverHighlightId = ev.playerId
+            if (!reducedMotion) {
+                activeFlight = ev
+                if (ev.isDraw) {
+                    val count = ev.drawCount.coerceIn(1, 5)
+                    drawFlightAnimatables.forEach { it.snapTo(1f) }
+                    val jobs = (0 until count).map { idx ->
+                        launch {
+                            delay(idx * 150L)
+                            drawFlightAnimatables[idx].snapTo(0f)
+                            drawFlightAnimatables[idx].animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                    jobs.forEach { it.join() }
+                } else {
+                    flightProgress.snapTo(0f)
+                    flightProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
+                    )
+                }
+                activeFlight = null
+                delay(280L)
+            } else {
+                delay(180L)
+            }
+            if (lastMoverHighlightId == ev.playerId) {
+                lastMoverHighlightId = null
+            }
+        }
+    }
+
+    // Pause briefly (~650ms) after the winning card lands before unveiling the results overlay
+    var showResultsOverlay by remember { mutableStateOf(false) }
+    LaunchedEffect(state.phase, state.gameId, reducedMotion) {
+        if (state.phase == GamePhase.ROUND_OVER) {
+            showResultsOverlay = false
+            delay(if (reducedMotion) 120L else 650L)
+            showResultsOverlay = true
+        } else {
+            showResultsOverlay = false
         }
     }
 
@@ -316,6 +365,8 @@ fun GameTableScreen(
                     player = opp,
                     cardBackTheme = preferences.cardBackTheme,
                     isCurrentTurn = isTurn,
+                    justMoved = lastMoverHighlightId == opp.id,
+                    reducedMotion = reducedMotion,
                     fanOnRight = anchor.alignFansRight,
                     modifier = seatModifier
                 )
@@ -331,24 +382,37 @@ fun GameTableScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // Event Banner floating cleanly above center pile
                     state.lastActionBanner?.let { banner ->
+                        val isDefendedCancel = banner.title.contains("CANCEL", ignoreCase = true) ||
+                            banner.title.contains("DEFEND", ignoreCase = true)
+                        val bannerBg = when {
+                            isDefendedCancel -> DeepEmerald.copy(alpha = 0.95f)
+                            banner.isAlert || banner.effect == SpecialEffect.PICK_TWO || banner.effect == SpecialEffect.PICK_THREE ->
+                                RoyalMaroon.copy(alpha = 0.94f)
+                            else -> ObsidianEmerald.copy(alpha = 0.88f)
+                        }
+                        val bannerBorder = if (isDefendedCancel) SuccessJade else AntiqueGold.copy(alpha = 0.78f)
                         Surface(
                             modifier = Modifier.padding(bottom = 8.dp),
                             shape = RoundedCornerShape(16.dp),
-                            color = if (banner.isAlert || banner.effect == SpecialEffect.PICK_TWO || banner.effect == SpecialEffect.PICK_THREE) {
-                                RoyalMaroon.copy(alpha = 0.94f)
-                            } else {
-                                ObsidianEmerald.copy(alpha = 0.88f)
-                            },
-                            border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.78f))
+                            color = bannerBg,
+                            border = BorderStroke(1.2.dp, bannerBorder)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (isDefendedCancel) {
+                                    Icon(
+                                        imageVector = Icons.Default.Shield,
+                                        contentDescription = null,
+                                        tint = SuccessJade,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                                 Text(
                                     text = banner.title,
-                                    color = BrightGold,
+                                    color = if (isDefendedCancel) SuccessJade else BrightGold,
                                     fontFamily = OutfitFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
@@ -628,10 +692,17 @@ fun GameTableScreen(
                 }
             }
 
-            // --- REALISTIC FLYING CARD MOVEMENT OVERLAY (ARC + ROTATION + BOUNCE) ---
+            // Subtle non-obstructing gameplay watermark
+            CopyrightWatermark(
+                color = WarmCream.copy(alpha = 0.34f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 4.dp)
+            )
+
+            // --- REALISTIC FLYING CARD MOVEMENT & STAGGERED DRAW OVERLAY ---
             val flight = activeFlight
-            if (flight != null && flightProgress.value < 1f) {
-                val p = flightProgress.value
+            if (flight != null) {
                 val seatNorm: Pair<Float, Float> = if (flight.playerId == localPlayer.id) {
                     0.50f to 0.85f
                 } else {
@@ -640,43 +711,78 @@ fun GameTableScreen(
                         anchors[oppIdx].xFraction to anchors[oppIdx].yFraction
                     } else 0.50f to 0.14f
                 }
-                val startX = if (flight.isDraw) 0.40f else seatNorm.first
-                val startY = if (flight.isDraw) 0.44f else seatNorm.second
-                val endX = if (flight.isDraw) seatNorm.first else 0.50f
-                val endY = if (flight.isDraw) seatNorm.second else 0.44f
 
-                val curX = startX + (endX - startX) * p
-                val arcLift = sin(p * Math.PI).toFloat() * 0.08f
-                val curY = startY + (endY - startY) * p - arcLift
-                val rotDeg = (1f - p) * -22f
-                val scale = if (p > 0.82f) 1f + sin(((p - 0.82f) / 0.18f) * Math.PI).toFloat() * 0.14f else 0.92f + 0.12f * p
+                if (flight.isDraw) {
+                    val count = flight.drawCount.coerceIn(1, 5)
+                    for (idx in 0 until count) {
+                        val p = drawFlightAnimatables[idx].value
+                        if (p > 0f && p < 1f) {
+                            val startX = 0.40f
+                            val startY = 0.44f
+                            val curX = startX + (seatNorm.first - startX) * p
+                            val arcLift = sin(p * Math.PI).toFloat() * (0.07f + idx * 0.01f)
+                            val curY = startY + (seatNorm.second - startY) * p - arcLift
+                            val rotDeg = (1f - p) * (14f - idx * 6f)
+                            val scale = 0.90f + 0.12f * sin(p * Math.PI).toFloat()
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            x = (tableW * curX).roundToInt() - 56,
+                                            y = (tableH * curY).roundToInt() - 82
+                                        )
+                                    }
+                                    .graphicsLayer {
+                                        rotationZ = rotDeg
+                                        scaleX = scale
+                                        scaleY = scale
+                                        shadowElevation = 16f
+                                    }
+                            ) {
+                                WhotCardBackView(
+                                    theme = preferences.cardBackTheme,
+                                    width = 62.dp,
+                                    height = 90.dp
+                                )
+                            }
+                        }
+                    }
+                } else if (flightProgress.value < 1f) {
+                    val p = flightProgress.value
+                    val startX = seatNorm.first
+                    val startY = seatNorm.second
+                    val endX = 0.50f
+                    val endY = 0.44f
 
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = (tableW * curX).roundToInt() - 60,
-                                y = (tableH * curY).roundToInt() - 88
-                            )
-                        }
-                        .graphicsLayer {
-                            rotationZ = rotDeg
-                            scaleX = scale
-                            scaleY = scale
-                            shadowElevation = 18f
-                        }
-                ) {
-                    if (flight.isDraw) {
-                        WhotCardBackView(
-                            theme = preferences.cardBackTheme,
-                            width = 62.dp,
-                            height = 90.dp
-                        )
+                    val curX = startX + (endX - startX) * p
+                    val arcLift = sin(p * Math.PI).toFloat() * 0.09f
+                    val curY = startY + (endY - startY) * p - arcLift
+                    val rotDeg = (1f - p) * -20f
+                    val scale = if (p > 0.80f) {
+                        1f + sin(((p - 0.80f) / 0.20f) * Math.PI).toFloat() * 0.16f
                     } else {
+                        0.92f + 0.12f * p
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = (tableW * curX).roundToInt() - 60,
+                                    y = (tableH * curY).roundToInt() - 88
+                                )
+                            }
+                            .graphicsLayer {
+                                rotationZ = rotDeg
+                                scaleX = scale
+                                scaleY = scale
+                                shadowElevation = 20f
+                            }
+                    ) {
                         WhotCardView(
                             card = flight.card,
-                            width = 66.dp,
-                            height = 96.dp,
+                            width = 68.dp,
+                            height = 98.dp,
                             useCreamFace = preferences.cardFaceCream
                         )
                     }
@@ -749,107 +855,199 @@ fun GameTableScreen(
             }
         }
 
-        // --- ROUND OVER / VICTORY CELEBRATION ---
+        // --- PREMIUM GAME-END RESULTS OVERLAY (VICTORY / DEFEAT / DRAW) ---
         AnimatedVisibility(
-            visible = state.phase == GamePhase.ROUND_OVER,
-            enter = fadeIn() + scaleIn(),
+            visible = showResultsOverlay && state.phase == GamePhase.ROUND_OVER,
+            enter = fadeIn(tween(380)) + scaleIn(tween(420), initialScale = 0.88f),
             exit = fadeOut()
         ) {
-            val humanWon = state.winnerId == localPlayer.id
+            val isDraw = state.isDrawResult || state.winnerId.isNullOrBlank()
+            val humanWon = !isDraw && state.winnerId == localPlayer.id
+            val winnerPlayer = state.winner
+            val accentColor = when {
+                humanWon -> BrightGold
+                isDraw -> Color(0xFFD6DCE2)
+                else -> AlertRed
+            }
+            val panelBg = when {
+                humanWon -> Brush.verticalGradient(listOf(Color(0xFF0E3E2E), DeepEmerald, ObsidianEmerald))
+                isDraw -> Brush.verticalGradient(listOf(Color(0xFF283238), Color(0xFF151C20)))
+                else -> Brush.verticalGradient(listOf(Color(0xFF3A121C), MaroonDark, Color(0xFF17060B)))
+            }
+            val durationSec = ((state.matchDurationMs.takeIf { it > 0L }
+                ?: (System.currentTimeMillis() - state.matchStartTimeMs).coerceAtLeast(0L)) / 1000L).coerceAtLeast(0L)
+            val durationText = String.format("%02d:%02d", durationSec / 60L, durationSec % 60L)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianEmerald.copy(alpha = 0.86f)),
+                    .background(ObsidianEmerald.copy(alpha = 0.88f))
+                    .testTag("results_overlay"),
                 contentAlignment = Alignment.Center
             ) {
-                if (humanWon) VictoryConfettiOverlay()
+                if (humanWon) VictoryConfettiOverlay(reducedMotion = reducedMotion)
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = DeepEmerald,
-                    border = BorderStroke(2.dp, if (humanWon) BrightGold else AntiqueGold),
-                    modifier = Modifier.width(430.dp).shadow(20.dp, RoundedCornerShape(24.dp))
+                    shape = RoundedCornerShape(26.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(2.2.dp, accentColor),
+                    modifier = Modifier
+                        .width(490.dp)
+                        .padding(horizontal = 16.dp)
+                        .shadow(24.dp, RoundedCornerShape(26.dp), ambientColor = accentColor)
                 ) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
+                        modifier = Modifier
+                            .background(panelBg)
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.EmojiEvents,
-                            contentDescription = null,
-                            tint = if (humanWon) BrightGold else WarmCream.copy(alpha = 0.6f),
-                            modifier = Modifier.size(46.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = when {
-                                state.tournamentChampionId == localPlayer.id -> "TOURNAMENT CHAMPION!"
-                                humanWon -> "CHECK UP! YOU WIN!"
-                                else -> "${state.winner?.name ?: "Opponent"} Wins!"
-                            },
-                            fontFamily = CinzelFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 20.sp,
-                            color = BrightGold,
-                            textAlign = TextAlign.Center
-                        )
-                        if (state.isTournamentElimination && state.eliminatedPlayerName != null) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${state.eliminatedPlayerName} eliminated from tournament",
-                                color = AlertRed,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        state.players.sortedBy { it.handPoints }.forEach { p ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp)
-                                    .background(ObsidianEmerald.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    RankBadgeView(tier = p.rankTier, badgeSize = 16.dp)
-                                    Text(
-                                        text = "${p.name}${if (p.isEliminated) " (Out)" else ""}",
-                                        color = if (p.id == state.winnerId) BrightGold else WarmCream,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (winnerPlayer != null && !isDraw) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    PlayerAvatarView(
+                                        avatarIndex = winnerPlayer.avatarIndex,
+                                        photoBase64 = winnerPlayer.photoBase64,
+                                        photoUrl = winnerPlayer.photoUrl,
+                                        size = 48.dp,
+                                        isActiveTurn = humanWon
                                     )
                                 }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.Start) {
                                 Text(
-                                    text = if (p.id == state.winnerId) "Winner!" else "${p.handPoints} pts",
-                                    color = WarmCream.copy(alpha = 0.8f),
-                                    fontSize = 12.sp
+                                    text = when {
+                                        state.tournamentChampionId == localPlayer.id -> "TOURNAMENT CHAMPION!"
+                                        humanWon -> "WINNER!"
+                                        isDraw -> "DRAW"
+                                        else -> "YOU LOST"
+                                    },
+                                    fontFamily = CinzelFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    color = accentColor,
+                                    letterSpacing = 1.5.sp
+                                )
+                                Text(
+                                    text = when {
+                                        isDraw -> "Match ended evenly • Duration $durationText"
+                                        winnerPlayer != null -> "${winnerPlayer.name} takes Round ${state.roundNumber} • $durationText"
+                                        else -> "Round ${state.roundNumber} complete • $durationText"
+                                    },
+                                    color = WarmCream.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                        if (state.isTournamentElimination && state.eliminatedPlayerName != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "${state.eliminatedPlayerName} eliminated from tournament",
+                                color = AlertRed,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        // Ranked standings with cards remaining & penalty points
+                        state.players.sortedWith(compareBy<PlayerState> { if (it.id == state.winnerId) 0 else 1 }.thenBy { it.handPoints }.thenBy { it.cardCount })
+                            .forEachIndexed { rankIdx, p ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                        .background(
+                                            if (p.id == state.winnerId && !isDraw) BrightGold.copy(alpha = 0.14f)
+                                            else ObsidianEmerald.copy(alpha = 0.45f),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "#${rankIdx + 1}",
+                                            color = if (p.id == state.winnerId && !isDraw) BrightGold else WarmCream.copy(alpha = 0.7f),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.width(22.dp)
+                                        )
+                                        RankBadgeView(tier = p.rankTier, badgeSize = 15.dp)
+                                        Text(
+                                            text = "${p.name}${if (p.id == localPlayer.id) " (You)" else ""}${if (p.isEliminated) " • Out" else ""}",
+                                            color = if (p.id == state.winnerId && !isDraw) BrightGold else WarmCream,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = when {
+                                            p.id == state.winnerId && !isDraw -> "0 cards • WINNER"
+                                            else -> "${p.cardCount} cards • ${p.handPoints} pts"
+                                        },
+                                        color = if (p.id == state.winnerId && !isDraw) SuccessJade else WarmCream.copy(alpha = 0.82f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(
-                                onClick = onExit,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaroonDark),
+                                onClick = onReturnToLobby,
+                                colors = ButtonDefaults.buttonColors(containerColor = ObsidianEmerald.copy(alpha = 0.85f)),
+                                border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.65f)),
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_return_lobby")
                             ) {
-                                Text("HOME", color = WarmCream, fontWeight = FontWeight.Bold)
+                                Text("LOBBY", color = WarmCream, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                            }
+                            Button(
+                                onClick = onViewStats,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaroonDark.copy(alpha = 0.9f)),
+                                border = BorderStroke(1.dp, AntiqueGold.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("btn_view_stats")
+                            ) {
+                                Icon(Icons.Default.Leaderboard, contentDescription = null, tint = BrightGold, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("STATS", color = WarmCream, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                             }
                             GoldLuxuryButton(
-                                text = if (state.mode == GameMode.TOURNAMENT && state.tournamentChampionId == null) "NEXT ROUND" else "PLAY AGAIN",
+                                text = if (state.mode == GameMode.TOURNAMENT && state.tournamentChampionId == null) "NEXT" else "PLAY AGAIN",
                                 icon = Icons.Default.Refresh,
                                 height = 48.dp,
                                 testTag = "btn_rematch",
                                 onClick = onRematch,
-                                modifier = Modifier.weight(1.4f)
+                                modifier = Modifier.weight(1.45f)
                             )
                         }
+                        Spacer(Modifier.height(8.dp))
+                        CopyrightWatermark(color = WarmCream.copy(alpha = 0.45f))
                     }
                 }
             }
@@ -885,15 +1083,40 @@ private fun OpponentTableSeat(
     player: PlayerState,
     cardBackTheme: CardBackTheme,
     isCurrentTurn: Boolean,
+    justMoved: Boolean,
+    reducedMotion: Boolean,
     fanOnRight: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "turn_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isCurrentTurn) 1.05f else 1f,
-        animationSpec = infiniteRepeatable(tween(720, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulse_scale"
+    val pulseScale = if (reducedMotion || !isCurrentTurn) {
+        1f
+    } else {
+        val pulseTransition = rememberInfiniteTransition(label = "turn_pulse")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.055f,
+            animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "pulse_scale"
+        )
+        animated
+    }
+    val seatBg by animateColorAsState(
+        targetValue = when {
+            justMoved -> SuccessJade.copy(alpha = 0.34f)
+            isCurrentTurn -> RoyalMaroon.copy(alpha = 0.90f)
+            else -> ObsidianEmerald.copy(alpha = 0.78f)
+        },
+        animationSpec = tween(260),
+        label = "seat_bg"
+    )
+    val seatBorder by animateColorAsState(
+        targetValue = when {
+            justMoved -> SuccessJade
+            isCurrentTurn -> BrightGold
+            else -> AntiqueGold.copy(alpha = 0.45f)
+        },
+        animationSpec = tween(260),
+        label = "seat_border"
     )
 
     Row(
@@ -911,12 +1134,12 @@ private fun OpponentTableSeat(
 
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = if (isCurrentTurn) RoyalMaroon.copy(alpha = 0.90f) else ObsidianEmerald.copy(alpha = 0.78f),
+            color = seatBg,
             border = BorderStroke(
-                width = if (isCurrentTurn) 2.dp else 1.dp,
-                color = if (isCurrentTurn) BrightGold else AntiqueGold.copy(alpha = 0.45f)
+                width = if (isCurrentTurn || justMoved) 2.2.dp else 1.dp,
+                color = seatBorder
             ),
-            shadowElevation = if (isCurrentTurn) 10.dp else 3.dp
+            shadowElevation = if (isCurrentTurn || justMoved) 10.dp else 3.dp
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),

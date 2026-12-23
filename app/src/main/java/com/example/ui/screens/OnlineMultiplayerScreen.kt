@@ -71,6 +71,7 @@ import com.example.network.NetworkStatus
 import com.example.online.GoogleSignInButton
 import com.example.online.OnlineProfile
 import com.example.online.OnlineRoom
+import com.example.ui.components.CopyrightWatermark
 import com.example.ui.components.GoldLuxuryButton
 import com.example.ui.components.NetworkQualityPill
 import com.example.ui.components.PlayerAvatarView
@@ -117,7 +118,8 @@ fun OnlineMultiplayerScreen(
     var isRanked by remember { mutableStateOf(true) }
     var isPublic by remember { mutableStateOf(true) }
     var maxPlayers by remember { mutableIntStateOf(4) }
-    var roomName by remember { mutableStateOf("${profile.nickname}'s Arena") }
+    var roomName by remember { mutableStateOf("") }
+    var roomNameError by remember { mutableStateOf(false) }
     var roomPassword by remember { mutableStateOf("") }
     var joinCode by remember { mutableStateOf("") }
     var joinPassword by remember { mutableStateOf("") }
@@ -283,6 +285,12 @@ fun OnlineMultiplayerScreen(
                             ) {
                                 Column {
                                     Text(activeRoom.roomName, fontFamily = CinzelFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = BrightGold)
+                                    Text(
+                                        text = "Host: ${activeRoom.resolvedHostUsername}",
+                                        color = WarmCream.copy(alpha = 0.8f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                     Text(
                                         text = "${if (activeRoom.isRanked) "Ranked" else "Casual"} • Code: ${activeRoom.roomCode}",
                                         color = SuccessJade,
@@ -514,7 +522,7 @@ fun OnlineMultiplayerScreen(
                                                     }
                                                 }
                                                 Text(
-                                                    "${room.hostName} • ${if (room.isRanked) "Ranked" else "Casual"} • Code ${room.roomCode}",
+                                                    "Host: ${room.resolvedHostUsername} • ${if (room.isRanked) "Ranked" else "Casual"} • Code ${room.roomCode}",
                                                     color = SuccessJade,
                                                     fontSize = 11.sp
                                                 )
@@ -538,15 +546,29 @@ fun OnlineMultiplayerScreen(
                                     Spacer(Modifier.height(6.dp))
                                     OutlinedTextField(
                                         value = roomName,
-                                        onValueChange = { roomName = it.take(36) },
+                                        onValueChange = {
+                                            roomName = it.take(36)
+                                            roomNameError = false
+                                        },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        isError = roomNameError,
+                                        placeholder = { Text("e.g. Lagos Champions Room", color = WarmCream.copy(alpha = 0.45f)) },
+                                        supportingText = if (roomNameError) {
+                                            { Text("Please enter a room name", color = AlertRed, fontSize = 11.sp) }
+                                        } else null,
+                                        modifier = Modifier.fillMaxWidth().testTag("input_online_room_name"),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = BrightGold,
                                             unfocusedBorderColor = AntiqueGold.copy(alpha = 0.5f),
                                             focusedTextColor = WarmCream,
                                             unfocusedTextColor = WarmCream
                                         )
+                                    )
+                                    Text(
+                                        text = "Host: ${profile.nickname}",
+                                        color = WarmCream.copy(alpha = 0.65f),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp)
                                     )
                                     Spacer(Modifier.height(10.dp))
                                     Text("Max Players (2–5)", color = BrightGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -610,7 +632,14 @@ fun OnlineMultiplayerScreen(
                                         icon = Icons.Default.AddCircle,
                                         enabled = !isBusy,
                                         testTag = "btn_create_online_room",
-                                        onClick = { onCreateRoom(roomName, maxPlayers, isPublic, isRanked, roomPassword) }
+                                        onClick = {
+                                            val cleanName = roomName.trim()
+                                            if (cleanName.isEmpty()) {
+                                                roomNameError = true
+                                            } else {
+                                                onCreateRoom(cleanName, maxPlayers, isPublic, isRanked, roomPassword)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -688,6 +717,9 @@ fun OnlineMultiplayerScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(18.dp))
+                CopyrightWatermark(modifier = Modifier.align(Alignment.CenterHorizontally))
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

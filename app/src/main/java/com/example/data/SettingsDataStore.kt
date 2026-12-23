@@ -63,6 +63,7 @@ class SettingsDataStore(private val context: Context) {
         val RULE_DEFEND_PICK_2 = booleanPreferencesKey("rule_defend_pick_2")
         val RULE_DEFEND_PICK_3 = booleanPreferencesKey("rule_defend_pick_3")
         val RULE_STACK_CROSS = booleanPreferencesKey("rule_stack_cross")
+        val RULE_PENALTY_MODE = stringPreferencesKey("rule_penalty_mode")
         val RULE_SPECIAL_FINISH = booleanPreferencesKey("rule_special_finish")
         val RULE_STAR_8_TWO = booleanPreferencesKey("rule_star_8_two")
         val RULE_HOLD_ON_PLAY_AGAIN = booleanPreferencesKey("rule_hold_on_play_again")
@@ -90,6 +91,7 @@ class SettingsDataStore(private val context: Context) {
                 pickTwoDefendPickTwo = p[Keys.RULE_DEFEND_PICK_2] ?: true,
                 pickThreeDefendPickThree = p[Keys.RULE_DEFEND_PICK_3] ?: true,
                 allowStackingAcrossAttacks = p[Keys.RULE_STACK_CROSS] ?: false,
+                penaltyRuleMode = com.example.game.PenaltyRuleMode.fromName(p[Keys.RULE_PENALTY_MODE]),
                 specialCardsCanFinish = p[Keys.RULE_SPECIAL_FINISH] ?: true,
                 starEightSuspendsTwo = p[Keys.RULE_STAR_8_TWO] ?: false,
                 holdOnPlaysAgain = p[Keys.RULE_HOLD_ON_PLAY_AGAIN] ?: true,
@@ -138,6 +140,7 @@ class SettingsDataStore(private val context: Context) {
             p[Keys.RULE_DEFEND_PICK_2] = rules.pickTwoDefendPickTwo
             p[Keys.RULE_DEFEND_PICK_3] = rules.pickThreeDefendPickThree
             p[Keys.RULE_STACK_CROSS] = rules.allowStackingAcrossAttacks
+            p[Keys.RULE_PENALTY_MODE] = rules.penaltyRuleMode.name
             p[Keys.RULE_SPECIAL_FINISH] = rules.specialCardsCanFinish
             p[Keys.RULE_STAR_8_TWO] = rules.starEightSuspendsTwo
             p[Keys.RULE_HOLD_ON_PLAY_AGAIN] = rules.holdOnPlaysAgain

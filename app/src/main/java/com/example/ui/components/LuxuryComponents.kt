@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -366,11 +368,48 @@ fun PlayerAvatarView(
 }
 
 @Composable
-fun VictoryConfettiOverlay(modifier: Modifier = Modifier) {
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
+@Composable
+fun CopyrightWatermark(
+    modifier: Modifier = Modifier,
+    color: Color = WarmCream.copy(alpha = 0.44f)
+) {
+    Text(
+        text = "© @ChimexCMB",
+        color = color,
+        fontFamily = OutfitFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.sp,
+        letterSpacing = 0.6.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        modifier = modifier.testTag("copyright_watermark")
+    )
+}
+
+@Composable
+fun VictoryConfettiOverlay(
+    modifier: Modifier = Modifier,
+    reducedMotion: Boolean = rememberReducedMotion()
+) {
     val particles = remember {
         val rng = Random(42)
         val palette = listOf(BrightGold, AntiqueGold, PureIvory, Color(0xFF39C682), RoyalMaroon)
-        List(44) {
+        List(52) {
             Triple(
                 Offset(rng.nextFloat(), rng.nextFloat()),
                 rng.nextFloat() * 0.6f + 0.4f,
@@ -378,16 +417,21 @@ fun VictoryConfettiOverlay(modifier: Modifier = Modifier) {
             )
         }
     }
-    val transition = rememberInfiniteTransition(label = "confetti")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
-        label = "confetti_progress"
-    )
+    val progress = if (reducedMotion) {
+        0.25f
+    } else {
+        val transition = rememberInfiniteTransition(label = "confetti")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
+            label = "confetti_progress"
+        )
+        animated
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         particles.forEachIndexed { idx, (origin, speed, color) ->
-            val x = origin.x * size.width + kotlin.math.sin((progress * 6.28f + idx).toDouble()).toFloat() * 16f
+            val x = origin.x * size.width + kotlin.math.sin((progress * 6.28f + idx).toDouble()).toFloat() * 18f
             val y = ((origin.y + progress * speed) % 1f) * size.height
             drawCircle(
                 color = color.copy(alpha = 0.85f),

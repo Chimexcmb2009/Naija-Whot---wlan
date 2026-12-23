@@ -171,6 +171,29 @@ private fun NaijaWhotApp(viewModel: WhotViewModel = viewModel()) {
                             onAnnounce = viewModel::announce,
                             onToggleMute = { viewModel.updateAudioSettings(sfxEnabled = !preferences.sfxEnabled) },
                             onRematch = viewModel::rematchCurrentGame,
+                            onReturnToLobby = {
+                                val targetRoute = when {
+                                    isOnlineSession -> Routes.ONLINE_MULTIPLAYER
+                                    isLanSession -> Routes.LOCAL_MULTIPLAYER
+                                    else -> Routes.HOME
+                                }
+                                viewModel.leaveGame()
+                                if (targetRoute == Routes.HOME) {
+                                    navController.popBackStack(Routes.HOME, inclusive = false)
+                                } else {
+                                    navController.navigate(targetRoute) {
+                                        popUpTo(Routes.HOME) { inclusive = false }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onViewStats = {
+                                viewModel.leaveGame()
+                                navController.navigate(Routes.PROFILE) {
+                                    popUpTo(Routes.HOME) { inclusive = false }
+                                    launchSingleTop = true
+                                }
+                            },
                             onExit = {
                                 viewModel.leaveGame()
                                 navController.popBackStack(Routes.HOME, inclusive = false)

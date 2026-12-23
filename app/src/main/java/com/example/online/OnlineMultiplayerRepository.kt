@@ -6,9 +6,13 @@ import com.example.game.AiDifficulty
 import com.example.game.GameMode
 import com.example.game.GamePhase
 import com.example.game.GameState
+import com.example.game.HouseRules
+import com.example.game.PenaltyRuleMode
 import com.example.game.PlayerState
 import com.example.game.RankingSystem
 import com.example.game.SpecialEffect
+import com.example.game.VoiceEvent
+import com.example.game.VoiceEventType
 import com.example.game.WhotCard
 import com.example.game.WhotEngine
 import com.example.game.WhotShape
@@ -215,14 +219,16 @@ class OnlineMultiplayerRepository(private val context: Context) {
         maxPlayers: Int,
         isPublic: Boolean,
         isRanked: Boolean,
-        roomPassword: String
+        roomPassword: String,
+        penaltyRuleMode: PenaltyRuleMode = PenaltyRuleMode.CANCEL_ON_DEFENSE
     ): Result<OnlineRoom> {
         val uid = currentUid() ?: return Result.failure(IllegalStateException("Sign in with Google first."))
         val roomId = "room_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val path = "online_rooms/$roomId"
         return try {
             val code = generateRoomCode()
-            val cleanName = roomName.trim().take(40).ifEmpty { "$nickname's Arena" }
+            // Room name is strictly independent of the host's username.
+            val cleanName = roomName.trim().take(40).ifEmpty { "Online Whot Room" }
             val cleanHostName = nickname.trim().take(24).ifEmpty { "Host" }
             val passHash = roomPassword.trim().takeIf { it.isNotEmpty() }?.let { RankingSystem.sha256Hex(it) }
             val hostSummary = OnlinePlayerSummary(
@@ -242,6 +248,8 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 "roomCode" to code,
                 "hostId" to uid,
                 "hostName" to cleanHostName,
+                "hostUserId" to uid,
+                "hostUsername" to cleanHostName,
                 "status" to "WAITING",
                 "isPublic" to isPublic,
                 "isRanked" to isRanked,
@@ -256,10 +264,12 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 "marketCount" to 54,
                 "pendingPickCount" to 0,
                 "pendingAttackType" to "NONE",
+                "penaltyRuleMode" to penaltyRuleMode.name,
                 "roundNumber" to 1,
                 "eventSequence" to 1L,
                 "bannerTitle" to "Waiting for players",
                 "bannerSubtitle" to "Room code: $code",
+                "bannerEffect" to "NONE",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -406,13 +416,21 @@ class OnlineMultiplayerRepository(private val context: Context) {
             val isFullNow = newPlayers.size >= room.maxPlayers
             val bannerTitle = if (isFullNow) "ROOM FULL!" else "$cleanName joined"
             val bannerSubtitle = if (isFullNow) "Ready to start match" else "${room.maxPlayers - newPlayers.size} slot(s) remaining"
+            val nextSeq = room.eventSequence + 1L
+            val nowMs = System.currentTimeMillis()
             db.collection("online_rooms").document(room.id).update(
                 mapOf(
                     "memberUids" to newMemberUids,
                     "playersData" to newPlayers.map { it.toMap() },
                     "bannerTitle" to bannerTitle,
                     "bannerSubtitle" to bannerSubtitle,
-                    "eventSequence" to room.eventSequence + 1L,
+                    "bannerEffect" to "NONE",
+                    "voiceEventId" to "${room.id}_${nextSeq}_${if (isFullNow) "ROOM_FULL" else "PLAYER_JOINED"}",
+                    "voiceEventType" to if (isFullNow) VoiceEventType.ROOM_FULL.name else VoiceEventType.PLAYER_JOINED.name,
+                    "voiceEventPhrase" to if (isFullNow) "Room full! Ready to play!" else "$cleanName has joined!",
+                    "voiceEventActor" to cleanName,
+                    "voiceEventTimeMs" to nowMs,
+                    "eventSequence" to nextSeq,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -479,8 +497,11 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     isHost = p.isHost
                 )
             }
-            val started = WhotEngine.startNewGame(enginePlayers, GameMode.ONLINE_MULTIPLAYER, com.example.game.HouseRules())
+            val rules = HouseRules(penaltyRuleMode = PenaltyRuleMode.fromName(room.penaltyRuleMode))
+            val started = WhotEngine.startNewGame(enginePlayers, GameMode.ONLINE_MULTIPLAYER, rules)
             val top = started.topCard ?: WhotCard("init_1", WhotShape.CIRCLE, 1)
+            val nextSeq = room.eventSequence + 1L
+            val nowMs = System.currentTimeMillis()
 
             val batch = db.batch()
             val roomRef = db.collection("online_rooms").document(room.id)
@@ -511,10 +532,21 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     "marketCount" to started.marketCount,
                     "pendingPickCount" to 0,
                     "pendingAttackType" to "NONE",
+                    "penaltyRuleMode" to rules.penaltyRuleMode.name,
                     "roundNumber" to started.roundNumber,
-                    "eventSequence" to room.eventSequence + 1L,
+                    "eventSequence" to nextSeq,
                     "bannerTitle" to "Match Started!",
                     "bannerSubtitle" to "${started.currentPlayer.name} goes first",
+                    "bannerEffect" to "NONE",
+                    "lastMoveIsDraw" to false,
+                    "lastMoveDrawCount" to 1,
+                    "voiceEventId" to "${room.id}_${nextSeq}_GAME_STARTING",
+                    "voiceEventType" to VoiceEventType.GAME_STARTING.name,
+                    "voiceEventPhrase" to "Game starting! Shuffle up!",
+                    "voiceEventActor" to started.currentPlayer.name,
+                    "voiceEventTimeMs" to nowMs,
+                    "matchStartTimeMs" to nowMs,
+                    "matchDurationMs" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -555,6 +587,7 @@ class OnlineMultiplayerRepository(private val context: Context) {
         val topCard = WhotCard("top", WhotShape.fromName(room.topCardShape), room.topCardNumber)
         val activeShape = WhotShape.fromName(room.activeShape)
         val pendingAttack = SpecialEffect.entries.firstOrNull { it.name == room.pendingAttackType } ?: SpecialEffect.NONE
+        val cancelOnDefense = PenaltyRuleMode.fromName(room.penaltyRuleMode) == PenaltyRuleMode.CANCEL_ON_DEFENSE
 
         val legal = if (room.pendingPickCount > 0) {
             (pendingAttack == SpecialEffect.PICK_TWO && card.number == 2) ||
@@ -567,52 +600,110 @@ class OnlineMultiplayerRepository(private val context: Context) {
         val remainingHand = myHand.filterNot { it.id == card.id }
         val newActiveShape = if (card.shape == WhotShape.WHOT) chosenShape ?: WhotShape.CIRCLE else card.shape
         val n = room.playersData.size
+        val actorName = room.playersData[myIdx].name
+        val nextSeq = room.eventSequence + 1L
+        val nowMs = System.currentTimeMillis()
 
         var nextIdx = (myIdx + 1) % n
         var pendingPick = room.pendingPickCount
         var nextAttack = pendingAttack
-        var bannerTitle = room.playersData[myIdx].name
+        var bannerTitle = actorName
         var bannerSubtitle = "${card.shape.displayName} ${card.number}"
+        var bannerEffect = card.effect
         var status = "PLAYING"
         var winnerId: String? = null
+        var durationMs = room.matchDurationMs
+        var voiceType: VoiceEventType? = null
+        var voicePhrase = ""
+        val isDefendingPenalty = room.pendingPickCount > 0 &&
+            (card.effect == SpecialEffect.PICK_TWO || card.effect == SpecialEffect.PICK_THREE)
 
         if (remainingHand.isEmpty()) {
             status = "ROUND_OVER"
             winnerId = uid
+            durationMs = if (room.matchStartTimeMs > 0L) (nowMs - room.matchStartTimeMs).coerceAtLeast(1000L) else 1000L
             bannerTitle = "Check Up!"
-            bannerSubtitle = "${room.playersData[myIdx].name} won the match!"
+            bannerSubtitle = "$actorName won the match!"
+            voiceType = VoiceEventType.GAME_OVER
+            voicePhrase = "Game over! $actorName wins!"
         } else {
             when (card.effect) {
                 SpecialEffect.HOLD_ON -> {
                     nextIdx = myIdx
                     bannerTitle = "Hold On!"
-                    bannerSubtitle = "${room.playersData[myIdx].name} plays again"
+                    bannerSubtitle = "$actorName plays again"
+                    voiceType = VoiceEventType.SPECIAL_CARD
+                    voicePhrase = "Hold on!"
                 }
                 SpecialEffect.PICK_TWO -> {
-                    pendingPick += 2
-                    nextAttack = SpecialEffect.PICK_TWO
-                    bannerTitle = "Pick Two!"
-                    bannerSubtitle = "Penalty stacked: $pendingPick"
+                    if (isDefendingPenalty && cancelOnDefense) {
+                        pendingPick = 0
+                        nextAttack = SpecialEffect.NONE
+                        bannerEffect = SpecialEffect.NONE
+                        bannerTitle = "Defended! Cancelled!"
+                        bannerSubtitle = "$actorName cancelled the penalty!"
+                        voiceType = VoiceEventType.PENALTY_CANCELLED
+                        voicePhrase = "Penalty cancelled!"
+                    } else if (isDefendingPenalty) {
+                        pendingPick += 2
+                        nextAttack = SpecialEffect.PICK_TWO
+                        bannerTitle = "Pick $pendingPick!"
+                        bannerSubtitle = "Penalty stacked: $pendingPick"
+                        voiceType = VoiceEventType.SPECIAL_CARD
+                        voicePhrase = "Pick $pendingPick!"
+                    } else {
+                        pendingPick = 2
+                        nextAttack = SpecialEffect.PICK_TWO
+                        bannerTitle = "Pick Two!"
+                        bannerSubtitle = "$actorName attacks with Pick Two"
+                        voiceType = VoiceEventType.SPECIAL_CARD
+                        voicePhrase = "Pick two!"
+                    }
                 }
                 SpecialEffect.PICK_THREE -> {
-                    pendingPick += 3
-                    nextAttack = SpecialEffect.PICK_THREE
-                    bannerTitle = "Pick Three!"
-                    bannerSubtitle = "Penalty stacked: $pendingPick"
+                    if (isDefendingPenalty && cancelOnDefense) {
+                        pendingPick = 0
+                        nextAttack = SpecialEffect.NONE
+                        bannerEffect = SpecialEffect.NONE
+                        bannerTitle = "Defended! Cancelled!"
+                        bannerSubtitle = "$actorName cancelled the penalty!"
+                        voiceType = VoiceEventType.PENALTY_CANCELLED
+                        voicePhrase = "Penalty cancelled!"
+                    } else if (isDefendingPenalty) {
+                        pendingPick += 3
+                        nextAttack = SpecialEffect.PICK_THREE
+                        bannerTitle = "Pick $pendingPick!"
+                        bannerSubtitle = "Penalty stacked: $pendingPick"
+                        voiceType = VoiceEventType.SPECIAL_CARD
+                        voicePhrase = "Pick $pendingPick!"
+                    } else {
+                        pendingPick = 3
+                        nextAttack = SpecialEffect.PICK_THREE
+                        bannerTitle = "Pick Three!"
+                        bannerSubtitle = "$actorName attacks with Pick Three"
+                        voiceType = VoiceEventType.SPECIAL_CARD
+                        voicePhrase = "Pick three!"
+                    }
                 }
                 SpecialEffect.SUSPENSION -> {
                     nextIdx = (myIdx + 2) % n
                     bannerTitle = "Suspension!"
                     bannerSubtitle = "${room.playersData[(myIdx + 1) % n].name} skipped"
+                    voiceType = VoiceEventType.SPECIAL_CARD
+                    voicePhrase = "Suspension!"
                 }
                 SpecialEffect.GENERAL_MARKET -> {
                     nextIdx = myIdx
                     bannerTitle = "General Market!"
                     bannerSubtitle = "Everyone else picks 1"
+                    voiceType = VoiceEventType.SPECIAL_CARD
+                    voicePhrase = "General market!"
                 }
                 SpecialEffect.WHOT_WILD -> {
                     bannerTitle = "Whot!"
                     bannerSubtitle = "I need ${newActiveShape.displayName}!"
+                    voiceType = VoiceEventType.WHOT_SHAPE_CHOSEN
+                    voicePhrase = "Whot! I need ${newActiveShape.displayName}!"
                 }
                 SpecialEffect.NONE -> Unit
             }
@@ -644,14 +735,25 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 "currentPlayerIndex" to nextIdx,
                 "pendingPickCount" to pendingPick,
                 "pendingAttackType" to nextAttack.name,
-                "eventSequence" to room.eventSequence + 1L,
+                "eventSequence" to nextSeq,
                 "bannerTitle" to bannerTitle.take(60),
                 "bannerSubtitle" to bannerSubtitle.take(120),
+                "bannerEffect" to bannerEffect.name,
                 "lastMoverId" to uid,
                 "lastMovedCardShape" to card.shape.name,
                 "lastMovedCardNumber" to card.number,
+                "lastMoveIsDraw" to false,
+                "lastMoveDrawCount" to 1,
+                "matchDurationMs" to durationMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (voiceType != null && voicePhrase.isNotEmpty()) {
+                roomUpdate["voiceEventId"] = "${room.id}_${nextSeq}_${voiceType.name}"
+                roomUpdate["voiceEventType"] = voiceType.name
+                roomUpdate["voiceEventPhrase"] = voicePhrase.take(120)
+                roomUpdate["voiceEventActor"] = actorName.take(24)
+                roomUpdate["voiceEventTimeMs"] = nowMs
+            }
             if (winnerId != null) roomUpdate["winnerId"] = winnerId
             batch.update(roomRef, roomUpdate)
             batch.commit().await()
@@ -708,7 +810,10 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     "eventSequence" to room.eventSequence + 1L,
                     "bannerTitle" to if (drawCount > 1) "Picked $drawCount" else "Market",
                     "bannerSubtitle" to "${room.playersData[myIdx].name} drew $drawCount card(s)",
+                    "bannerEffect" to "NONE",
                     "lastMoverId" to uid,
+                    "lastMoveIsDraw" to true,
+                    "lastMoveDrawCount" to drawCount.coerceIn(1, 10),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -755,6 +860,9 @@ class OnlineMultiplayerRepository(private val context: Context) {
         }
 
         val roomRef = db.collection("online_rooms").document(room.id)
+        val cancelOnDefense = PenaltyRuleMode.fromName(room.penaltyRuleMode) == PenaltyRuleMode.CANCEL_ON_DEFENSE
+        val nextSeq = room.eventSequence + 1L
+        val nowMs = System.currentTimeMillis()
         return try {
             if (playCard == null) {
                 val drawCount = if (room.pendingPickCount > 0) room.pendingPickCount else 1
@@ -769,10 +877,13 @@ class OnlineMultiplayerRepository(private val context: Context) {
                         "marketCount" to (room.marketCount - drawCount).coerceAtLeast(10),
                         "pendingPickCount" to 0,
                         "pendingAttackType" to "NONE",
-                        "eventSequence" to room.eventSequence + 1L,
-                        "bannerTitle" to "${aiPlayer.name}",
+                        "eventSequence" to nextSeq,
+                        "bannerTitle" to aiPlayer.name,
                         "bannerSubtitle" to if (drawCount > 1) "Picked $drawCount cards" else "Picked from Market",
+                        "bannerEffect" to "NONE",
                         "lastMoverId" to aiPlayer.uid,
+                        "lastMoveIsDraw" to true,
+                        "lastMoveDrawCount" to drawCount.coerceIn(1, 10),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -784,22 +895,68 @@ class OnlineMultiplayerRepository(private val context: Context) {
                 var nextIdx = (idx + 1) % n
                 var pendingPick = room.pendingPickCount
                 var nextAttack = pendingAttack
+                var bannerEffect = playCard.effect
                 var status = "PLAYING"
                 var winnerId: String? = null
+                var durationMs = room.matchDurationMs
                 var title = aiPlayer.name
                 var sub = "${playCard.shape.displayName} ${playCard.number}"
+                var voiceType: VoiceEventType? = null
+                var voicePhrase = ""
+                val isDefendingPenalty = room.pendingPickCount > 0 &&
+                    (playCard.effect == SpecialEffect.PICK_TWO || playCard.effect == SpecialEffect.PICK_THREE)
+
                 if (newCount == 0) {
                     status = "ROUND_OVER"
                     winnerId = aiPlayer.uid
+                    durationMs = if (room.matchStartTimeMs > 0L) (nowMs - room.matchStartTimeMs).coerceAtLeast(1000L) else 1000L
                     title = "Check Up!"
                     sub = "${aiPlayer.name} won!"
+                    voiceType = VoiceEventType.GAME_OVER
+                    voicePhrase = "Game over! ${aiPlayer.name} wins!"
                 } else when (playCard.effect) {
-                    SpecialEffect.HOLD_ON -> { nextIdx = idx; title = "Hold On!" }
-                    SpecialEffect.PICK_TWO -> { pendingPick += 2; nextAttack = SpecialEffect.PICK_TWO; title = "Pick Two!" }
-                    SpecialEffect.PICK_THREE -> { pendingPick += 3; nextAttack = SpecialEffect.PICK_THREE; title = "Pick Three!" }
-                    SpecialEffect.SUSPENSION -> { nextIdx = (idx + 2) % n; title = "Suspension!" }
-                    SpecialEffect.GENERAL_MARKET -> { nextIdx = idx; title = "General Market!" }
-                    SpecialEffect.WHOT_WILD -> { title = "Whot!"; sub = "Needs ${chosenShape.displayName}" }
+                    SpecialEffect.HOLD_ON -> {
+                        nextIdx = idx; title = "Hold On!"
+                        voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "Hold on!"
+                    }
+                    SpecialEffect.PICK_TWO -> {
+                        if (isDefendingPenalty && cancelOnDefense) {
+                            pendingPick = 0; nextAttack = SpecialEffect.NONE; bannerEffect = SpecialEffect.NONE
+                            title = "Defended! Cancelled!"; sub = "${aiPlayer.name} cancelled the penalty!"
+                            voiceType = VoiceEventType.PENALTY_CANCELLED; voicePhrase = "Penalty cancelled!"
+                        } else if (isDefendingPenalty) {
+                            pendingPick += 2; nextAttack = SpecialEffect.PICK_TWO; title = "Pick $pendingPick!"
+                            voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "Pick $pendingPick!"
+                        } else {
+                            pendingPick = 2; nextAttack = SpecialEffect.PICK_TWO; title = "Pick Two!"
+                            voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "Pick two!"
+                        }
+                    }
+                    SpecialEffect.PICK_THREE -> {
+                        if (isDefendingPenalty && cancelOnDefense) {
+                            pendingPick = 0; nextAttack = SpecialEffect.NONE; bannerEffect = SpecialEffect.NONE
+                            title = "Defended! Cancelled!"; sub = "${aiPlayer.name} cancelled the penalty!"
+                            voiceType = VoiceEventType.PENALTY_CANCELLED; voicePhrase = "Penalty cancelled!"
+                        } else if (isDefendingPenalty) {
+                            pendingPick += 3; nextAttack = SpecialEffect.PICK_THREE; title = "Pick $pendingPick!"
+                            voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "Pick $pendingPick!"
+                        } else {
+                            pendingPick = 3; nextAttack = SpecialEffect.PICK_THREE; title = "Pick Three!"
+                            voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "Pick three!"
+                        }
+                    }
+                    SpecialEffect.SUSPENSION -> {
+                        nextIdx = (idx + 2) % n; title = "Suspension!"
+                        voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "Suspension!"
+                    }
+                    SpecialEffect.GENERAL_MARKET -> {
+                        nextIdx = idx; title = "General Market!"
+                        voiceType = VoiceEventType.SPECIAL_CARD; voicePhrase = "General market!"
+                    }
+                    SpecialEffect.WHOT_WILD -> {
+                        title = "Whot!"; sub = "Needs ${chosenShape.displayName}"
+                        voiceType = VoiceEventType.WHOT_SHAPE_CHOSEN; voicePhrase = "Whot! I need ${chosenShape.displayName}!"
+                    }
                     SpecialEffect.NONE -> Unit
                 }
                 val updatedPlayers = room.playersData.mapIndexed { i, p ->
@@ -814,14 +971,25 @@ class OnlineMultiplayerRepository(private val context: Context) {
                     "currentPlayerIndex" to nextIdx,
                     "pendingPickCount" to pendingPick,
                     "pendingAttackType" to nextAttack.name,
-                    "eventSequence" to room.eventSequence + 1L,
+                    "eventSequence" to nextSeq,
                     "bannerTitle" to title.take(60),
                     "bannerSubtitle" to sub.take(120),
+                    "bannerEffect" to bannerEffect.name,
                     "lastMoverId" to aiPlayer.uid,
                     "lastMovedCardShape" to playCard.shape.name,
                     "lastMovedCardNumber" to playCard.number,
+                    "lastMoveIsDraw" to false,
+                    "lastMoveDrawCount" to 1,
+                    "matchDurationMs" to durationMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (voiceType != null && voicePhrase.isNotEmpty()) {
+                    update["voiceEventId"] = "${room.id}_${nextSeq}_${voiceType.name}"
+                    update["voiceEventType"] = voiceType.name
+                    update["voiceEventPhrase"] = voicePhrase.take(120)
+                    update["voiceEventActor"] = aiPlayer.name.take(24)
+                    update["voiceEventTimeMs"] = nowMs
+                }
                 if (winnerId != null) update["winnerId"] = winnerId
                 roomRef.update(update).await()
             }
@@ -877,6 +1045,17 @@ class OnlineMultiplayerRepository(private val context: Context) {
         val lastCard = if (room.lastMovedCardShape != null && room.lastMovedCardNumber != null) {
             WhotCard("online_mv_${room.eventSequence}", WhotShape.fromName(room.lastMovedCardShape), room.lastMovedCardNumber)
         } else null
+        val bannerEffect = SpecialEffect.entries.firstOrNull { it.name == room.bannerEffect } ?: SpecialEffect.NONE
+        val voiceEvent = if (!room.voiceEventId.isNullOrBlank() && !room.voiceEventPhrase.isNullOrBlank()) {
+            VoiceEvent(
+                eventId = room.voiceEventId,
+                type = VoiceEventType.fromName(room.voiceEventType),
+                phrase = room.voiceEventPhrase,
+                actorName = room.voiceEventActor.orEmpty(),
+                detail = room.voiceEventDetail.orEmpty(),
+                timestampMs = if (room.voiceEventTimeMs > 0L) room.voiceEventTimeMs else System.currentTimeMillis()
+            )
+        } else null
         return GameState(
             gameId = room.id,
             mode = GameMode.ONLINE_MULTIPLAYER,
@@ -892,23 +1071,30 @@ class OnlineMultiplayerRepository(private val context: Context) {
             activeShape = WhotShape.fromName(room.activeShape),
             pendingPickCount = room.pendingPickCount,
             pendingAttackType = SpecialEffect.entries.firstOrNull { it.name == room.pendingAttackType } ?: SpecialEffect.NONE,
+            houseRules = HouseRules(penaltyRuleMode = PenaltyRuleMode.fromName(room.penaltyRuleMode)),
             winnerId = room.winnerId,
             roundNumber = room.roundNumber,
             lastActionBanner = if (room.bannerTitle.isNotEmpty()) {
                 GameEventBanner(
                     id = room.eventSequence,
                     title = room.bannerTitle,
-                    subtitle = room.bannerSubtitle
+                    subtitle = room.bannerSubtitle,
+                    effect = bannerEffect
                 )
             } else null,
-            lastMoveEvent = if (room.lastMoverId != null && lastCard != null) {
+            lastMoveEvent = if (room.lastMoverId != null && (lastCard != null || room.lastMoveIsDraw)) {
                 CardPlayEvent(
                     sequence = room.eventSequence,
                     playerId = room.lastMoverId,
-                    card = lastCard,
-                    isDraw = false
+                    card = lastCard ?: WhotCard("draw_${room.eventSequence}", WhotShape.CIRCLE, 0),
+                    isDraw = room.lastMoveIsDraw,
+                    drawCount = room.lastMoveDrawCount.coerceAtLeast(1),
+                    effect = bannerEffect
                 )
             } else null,
+            lastVoiceEvent = voiceEvent,
+            matchStartTimeMs = if (room.matchStartTimeMs > 0L) room.matchStartTimeMs else System.currentTimeMillis(),
+            matchDurationMs = room.matchDurationMs,
             eventSequence = room.eventSequence
         )
     }

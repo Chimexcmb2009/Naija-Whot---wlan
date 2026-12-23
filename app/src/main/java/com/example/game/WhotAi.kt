@@ -158,9 +158,19 @@ object WhotAi {
             }
         }
         val best = chooseHardCard(playable, player, state)
+        val isDefending = state.pendingPickCount > 0
+        val cancelMode = state.houseRules.penaltyRuleMode == PenaltyRuleMode.CANCEL_ON_DEFENSE
         val reason = when (best.effect) {
-            SpecialEffect.PICK_TWO -> "to force the next player to pick 2 or defend"
-            SpecialEffect.PICK_THREE -> "to hit the next player with a Pick 3 attack"
+            SpecialEffect.PICK_TWO -> when {
+                isDefending && cancelMode -> "to cancel the pending penalty completely"
+                isDefending -> "to defend and stack +2 onto the next player"
+                else -> "to force the next player to defend or pick 2"
+            }
+            SpecialEffect.PICK_THREE -> when {
+                isDefending && cancelMode -> "to cancel the pending penalty completely"
+                isDefending -> "to defend and stack +3 onto the next player"
+                else -> "to force the next player to defend or pick 3"
+            }
             SpecialEffect.HOLD_ON -> "to keep your turn and chain another card"
             SpecialEffect.GENERAL_MARKET -> "to make everyone pick 1 while you play again"
             SpecialEffect.SUSPENSION -> "to skip the next player's turn"
